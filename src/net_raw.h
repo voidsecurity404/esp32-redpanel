@@ -21,6 +21,7 @@ int  beaconCount();             // how many fake SSIDs are being broadcast
 // "" (defaults to broadcast = all clients) or a specific station MAC.
 bool deauthStart(const String& bssid, uint8_t channel, const String& client, uint32_t secs);
 void deauthStop();
+void deauthSetInterval(uint32_t ms);   // ms between bursts; 0 = every tick
 bool deauthRunning();
 uint32_t deauthSent();
 

