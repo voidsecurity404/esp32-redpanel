@@ -1,10 +1,13 @@
 // Evil Twin mode: one-button coordinated attack.
-// Phases: CAPTURE (deauth + sniff the REAL AP's 4-way handshake) -> TWIN (raise
-// an OPEN clone with the same SSID + captive portal; the victim's phone auto-
-// opens a native-looking "enter Wi-Fi password" sheet and the typed password is
-// captured in PLAINTEXT) -> FINISH. The captured real-AP handshake is the oracle
-// that proves a typed/guessed password is the network's real one. The operator
-// reaches /panel by joining the open clone. For authorized testing only.
+// Phases: CAPTURE (aggressive deauth + sniff the REAL AP's 4-way handshake; runs
+// up to 10 min but ENDS the instant the handshake is captured) -> TWIN (raise an
+// OPEN clone with the same SSID + captive portal AND keep hitting the real AP
+// with strong, continuous deauth so it stays unusable and only the clone works;
+// the victim's phone auto-opens a native-looking "enter Wi-Fi password" sheet and
+// the typed password is captured in PLAINTEXT) -> FINISH. The captured real-AP
+// handshake is the oracle that proves a typed/guessed password is the network's
+// real one. The operator reaches /panel by joining the open clone. The deauth
+// never stops on its own; it runs until etStop(). For authorized testing only.
 #pragma once
 #include <Arduino.h>
 #include "wpa_verify.h"
