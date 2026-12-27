@@ -9,7 +9,7 @@
 
 // ---- Firmware ----
 #define FW_NAME    "ESP32-S3 Recon Panel"
-#define FW_VERSION "0.7.0"
+#define FW_VERSION "0.8.0"
 
 // Evil-twin clone is a WPA2 AP with the SAME SSID so the phone shows its
 // native "enter password" prompt and merges it with the (deauthed) real AP.

@@ -47,6 +47,24 @@ def build_eapol_m2(snonce, mic_zero=True, replay=1):
 
 MIC_OFFSET = 81
 
+def build_eapol_m1_pmkid(anonce, pmkid, replay=1):
+    # EAPOL-Key message 1 (AP->STA) carrying an RSN PMKID KDE in Key Data —
+    # the clientless PMKID attack: the AP hands this out on association, so one
+    # frame FROM THE AP is enough (no client M2 needed).
+    ver, ptype, desc = 2, 3, 2
+    key_info = 0x008A              # ver2, pairwise(bit3), ACK(bit7) -> message 1
+    body  = bytes([desc]) + struct.pack('>H', key_info) + struct.pack('>H', 0)
+    body += struct.pack('>Q', replay)
+    body += anonce                # 32 key nonce
+    body += b'\x00' * 16          # key IV
+    body += b'\x00' * 8           # key RSC
+    body += b'\x00' * 8           # reserved
+    body += b'\x00' * 16          # key MIC (zero in M1)
+    # RSN PMKID KDE: tag 0xDD, len 0x14, OUI 00-0F-AC, data-type 0x04, PMKID[16]
+    kde = bytes([0xDD, 0x14, 0x00, 0x0F, 0xAC, 0x04]) + pmkid
+    body += struct.pack('>H', len(kde)) + kde
+    return bytes([ver, ptype]) + struct.pack('>H', len(body)) + body
+
 def dot11_data(fc_flags, addr1, addr2, addr3, eapol):
     # non-QoS data frame: FC type=2(data) subtype=0
     fc = bytes([0x08, fc_flags])      # subtype/type byte, flags byte (toDS/fromDS)
@@ -108,6 +126,10 @@ def main():
     eapol_o[5:7] = struct.pack('>H', 0x008A)
     eapol_o[MIC_OFFSET:MIC_OFFSET+16] = b'\x00' * 16
     decoy_other_ap = dot11_data(0x02, sa, other_ap, other_ap, bytes(eapol_o))
+    # M1 carrying a PMKID (AP->STA), for the clientless PMKID test
+    kat_pmkid = bytes(range(0x80, 0x90))       # 16 bytes 80..8f
+    eapol_pm = build_eapol_m1_pmkid(anonce, kat_pmkid, replay=1)
+    pmkid_m1 = dot11_data(0x02, sa, aa, aa, eapol_pm)
     # a beacon (mgmt) frame that must be ignored by the EAPOL parser
     beacon = bytes([0x80, 0x00, 0x00, 0x00]) + b'\xff'*6 + aa + aa + b'\x00\x00' + b'\x00'*12
 
@@ -129,6 +151,8 @@ def main():
     out.append(c_arr('M3_FRAME', m3)); out.append('#define M3_LEN %d' % len(m3))
     out.append(c_arr('DECOY_M1_FRAME', decoy_m1)); out.append('#define DECOY_M1_LEN %d' % len(decoy_m1))
     out.append(c_arr('DECOY_OTHER_AP_FRAME', decoy_other_ap)); out.append('#define DECOY_OTHER_AP_LEN %d' % len(decoy_other_ap))
+    out.append(c_arr('KAT_PMKID', kat_pmkid))
+    out.append(c_arr('PMKID_M1_FRAME', pmkid_m1)); out.append('#define PMKID_M1_LEN %d' % len(pmkid_m1))
     out.append(c_arr('BEACON_FRAME', beacon)); out.append('#define BEACON_LEN %d' % len(beacon))
 
     dst = os.path.join(os.path.dirname(__file__), '..', 'test', 'kat_vectors.h')
