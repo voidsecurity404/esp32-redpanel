@@ -65,6 +65,13 @@ bool etStart(const String& bssid, const String& ssid, uint8_t ch) {
   if (!parseMac(bssid, mac)) return false;
   if (ch == 0 || ch > 14) return false;
   if (ssid.length() == 0 || ssid.length() > 32) return false;
+  // Tear down any previous run before starting fresh, so a re-start never
+  // leaves the old portal/sniffer/deauth running against overlapping state.
+  if (s_phase != ET_IDLE) {
+    deauthStop();
+    portalStop();
+    esp_wifi_set_promiscuous(false);
+  }
   s_bssid = bssid;
   s_ssid = ssid;
   s_ch = ch;
@@ -85,6 +92,7 @@ EtPhase etPhase() { return s_phase; }
 
 void etStop() {
   deauthStop();
+  deauthSetInterval(100);                 // restore default rate for standalone deauth
   portalStop();
   esp_wifi_set_promiscuous(false);
   s_phase = ET_IDLE;

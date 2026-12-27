@@ -13,6 +13,17 @@ void test_capture_from_m1_m2() {
   TEST_ASSERT_EQUAL(VERIFY_CORRECT, wpaVerify(KAT_PASS, KAT_SSID, hsGet()));
 }
 
+void test_capture_from_m3_m2() {
+  // A client often misses M1 but the retransmitted M3 (also AP->STA, carrying
+  // the same ANonce) arrives; ANonce must be captured from M3 too, not only M1.
+  hsReset();
+  hsFeed(M3_FRAME, M3_LEN);
+  TEST_ASSERT_FALSE(hsHave());          // ANonce from M3, still need SNonce
+  hsFeed(M2_FRAME, M2_LEN);
+  TEST_ASSERT_TRUE(hsHave());           // M3 + M2 => complete
+  TEST_ASSERT_EQUAL(VERIFY_CORRECT, wpaVerify(KAT_PASS, KAT_SSID, hsGet()));
+}
+
 void test_non_eapol_ignored() {
   hsReset();
   hsFeed(BEACON_FRAME, BEACON_LEN);
@@ -43,6 +54,7 @@ void setup() {
   delay(1500);
   UNITY_BEGIN();
   RUN_TEST(test_capture_from_m1_m2);
+  RUN_TEST(test_capture_from_m3_m2);
   RUN_TEST(test_non_eapol_ignored);
   RUN_TEST(test_truncated_m2_not_captured);
   RUN_TEST(test_pcap_has_header);

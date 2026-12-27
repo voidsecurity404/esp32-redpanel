@@ -86,6 +86,11 @@ def main():
     eapol_m1[5:7] = struct.pack('>H', 0x008A)
     eapol_m1[MIC_OFFSET:MIC_OFFSET+16] = b'\x00' * 16
     m1 = dot11_data(0x02, sa, aa, aa, bytes(eapol_m1))
+    # M3 frame (AP->STA): also carries ANonce, with ACK+MIC+Secure+Install set
+    eapol_m3 = bytearray(build_eapol_m2(anonce))
+    eapol_m3[5:7] = struct.pack('>H', 0x03CA)  # ver2+pairwise+install+ack+mic+secure
+    eapol_m3[MIC_OFFSET:MIC_OFFSET+16] = b'\x00' * 16
+    m3 = dot11_data(0x02, sa, aa, aa, bytes(eapol_m3))
     # a beacon (mgmt) frame that must be ignored by the EAPOL parser
     beacon = bytes([0x80, 0x00, 0x00, 0x00]) + b'\xff'*6 + aa + aa + b'\x00\x00' + b'\x00'*12
 
@@ -104,6 +109,7 @@ def main():
     out.append('#define KAT_KEYVER 2')
     out.append(c_arr('M1_FRAME', m1)); out.append('#define M1_LEN %d' % len(m1))
     out.append(c_arr('M2_FRAME', m2)); out.append('#define M2_LEN %d' % len(m2))
+    out.append(c_arr('M3_FRAME', m3)); out.append('#define M3_LEN %d' % len(m3))
     out.append(c_arr('BEACON_FRAME', beacon)); out.append('#define BEACON_LEN %d' % len(beacon))
 
     dst = os.path.join(os.path.dirname(__file__), '..', 'test', 'kat_vectors.h')

@@ -52,7 +52,7 @@ void hsFeed(const uint8_t* frame, uint16_t len) {
   const uint8_t* ap  = toDS ? a1 : a2;                // BSSID
   const uint8_t* sta = toDS ? a2 : a1;
 
-  if (ack && !mic) {                                  // message 1: ANonce, from AP
+  if (ack) {                                          // message 1 or 3 (AP->STA): ANonce
     memcpy(s_hs.aNonce, nonce, 32);
     memcpy(s_hs.apMac, ap, 6);
     s_gotAnonce = true;
