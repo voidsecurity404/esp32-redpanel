@@ -98,7 +98,7 @@ static void setupRoutes() {
   // ---- panel ----
   server.on("/panel", HTTP_GET, [](AsyncWebServerRequest* r){ r->send(200,"text/html",INDEX_HTML); });
   server.on("/", HTTP_GET, [](AsyncWebServerRequest* r){
-    if (portalRunning()) r->send(200, "text/html", portalPageHtml());
+    if (portalRunning()) r->send(200, "text/html", portalPageRendered());
     else                 r->send(200, "text/html", INDEX_HTML);
   });
 
@@ -189,7 +189,7 @@ static void setupRoutes() {
 
   // ---- captive-portal catch-all ----
   server.onNotFound([](AsyncWebServerRequest* r){
-    if (portalRunning()) r->send(200, "text/html", portalPageHtml());
+    if (portalRunning()) r->send(200, "text/html", portalPageRendered());
     else                 r->send(404, "text/plain", "404");
   });
 }

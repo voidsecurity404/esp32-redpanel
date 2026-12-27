@@ -29,7 +29,7 @@ font-size:15px;font-weight:600}</style></head>
 static const char PORTAL_WIFI[] PROGMEM = R"PG(
 <!doctype html><html><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
-<title>Wi-Fi Access</title><style>
+<title>__SSID__</title><style>
 body{font-family:system-ui,Arial;background:#0f172a;margin:0;color:#e2e8f0}
 .card{max-width:360px;margin:12vh auto;background:#1e293b;border-radius:12px;
 padding:28px 26px;box-shadow:0 8px 30px #0006}
@@ -40,12 +40,11 @@ font-size:15px;box-sizing:border-box}
 button{width:100%;padding:12px;background:#10b981;color:#042f21;border:0;border-radius:8px;
 font-size:15px;font-weight:700}</style></head>
 <body><div class=card>
-<h2>Free Wi-Fi</h2>
-<div class=m>Verify your account to connect to this network.</div>
+<div class=m>This network requires a password</div>
+<h2>__SSID__</h2>
 <form method=POST action="/portal/submit">
-<label>Email</label><input name=u autocomplete=username>
-<label>Password</label><input name=p type=password autocomplete=current-password>
-<button>Connect</button></form></div></body></html>
+<label>Password</label><input name=p type=password autocomplete=current-password autofocus>
+<button>Join</button></form></div></body></html>
 )PG";
 
 // After submit, show a harmless "please wait" so the victim isn't tipped off.

@@ -11,7 +11,9 @@ bool portalStart(const String& ssid, const String& tmpl);  // tmpl: "router"|"wi
 void portalStop();
 bool portalRunning();
 
-const char* portalPageHtml();                        // current fake page
+const char* portalPageHtml();                        // current fake page (raw template)
+String portalPageRendered();                          // page with the cloned SSID injected
+String portalRenderWifi(const String& ssid);          // Wi-Fi join prompt for an SSID
 const char* portalDoneHtml();
 void   portalCapture(const String& ip, const String& user,
                      const String& pass, const String& ua);

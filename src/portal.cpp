@@ -9,7 +9,34 @@
 static DNSServer s_dns;
 static bool      s_on = false;
 static const char* s_page = PORTAL_ROUTER;
+static String      s_clonedSsid;
 static const IPAddress s_ip(192, 168, 4, 1);
+
+static String htmlEscape(const String& s) {
+  String o; o.reserve(s.length() + 8);
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if      (c == '&') o += "&amp;";
+    else if (c == '<') o += "&lt;";
+    else if (c == '>') o += "&gt;";
+    else if (c == '"') o += "&quot;";
+    else if (c == '\'') o += "&#39;";
+    else o += c;
+  }
+  return o;
+}
+
+String portalRenderWifi(const String& ssid) {
+  String page = String(PORTAL_WIFI);
+  String name = ssid.length() ? htmlEscape(ssid) : String("Wi-Fi");
+  page.replace("__SSID__", name);             // appears in <title> and <h2>
+  return page;
+}
+
+String portalPageRendered() {
+  if (s_page == PORTAL_WIFI) return portalRenderWifi(s_clonedSsid);
+  return String(s_page);
+}
 
 void portalInit() {
   if (!LittleFS.begin(true)) {         // true = format if mount fails
@@ -20,6 +47,7 @@ void portalInit() {
 bool portalStart(const String& ssid, const String& tmpl) {
   if (ssid.length() == 0 || ssid.length() > 32) return false;
   s_page = (tmpl == "wifi") ? PORTAL_WIFI : PORTAL_ROUTER;
+  s_clonedSsid = ssid;
 
   // Reconfigure the AP as an OPEN network with the chosen (cloned) SSID.
   WiFi.softAPdisconnect(false);
