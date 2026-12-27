@@ -158,6 +158,7 @@ static void setupRoutes() {
   });
 }
 
+#ifndef PIO_UNIT_TESTING   // excluded during on-device Unity tests
 void setup() {
   Serial.begin(115200);
   delay(200);
@@ -186,3 +187,4 @@ void loop() {
   bleTick();      // BLE spam cycling
   delay(5);
 }
+#endif // PIO_UNIT_TESTING
