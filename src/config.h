@@ -9,7 +9,14 @@
 
 // ---- Firmware ----
 #define FW_NAME    "ESP32-S3 Recon Panel"
-#define FW_VERSION "0.6.0"
+#define FW_VERSION "0.7.0"
+
+// Evil-twin clone is a WPA2 AP with the SAME SSID so the phone shows its
+// native "enter password" prompt and merges it with the (deauthed) real AP.
+// The operator joins the clone with this PSK to reach /panel; victims type
+// the real password (wrong for the clone) and their 4-way handshake is
+// captured. Any 8+ char value works.
+#define ET_CLONE_PSK "redpanel-op"
 
 // ---- LittleFS paths ----
 #define CREDS_FILE "/creds.log"

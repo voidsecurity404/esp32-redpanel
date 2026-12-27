@@ -22,14 +22,13 @@ def ptk(pmk, aa, sa, anonce, snonce):
     data = min(aa, sa) + max(aa, sa) + min(anonce, snonce) + max(anonce, snonce)
     return prf(pmk, b'Pairwise key expansion', data, 48)  # 384 bits for CCMP
 
-def build_eapol_m2(snonce, mic_zero=True):
+def build_eapol_m2(snonce, mic_zero=True, replay=1):
     # EAPOL-Key (802.1X) frame, WPA2/RSN, message 2 of 4
     ver = 2            # 802.1X-2004
     ptype = 3          # EAPOL-Key
     desc = 2           # RSN key descriptor
     key_info = 0x010A  # ver=2, pairwise(bit3), MIC(bit8)
     key_len = 0
-    replay = 1
     body = b''
     body += bytes([desc])
     body += struct.pack('>H', key_info)
@@ -73,7 +72,9 @@ def main():
     pmk = pbkdf2_pmk(kat_pass, kat_ssid)
     full_ptk = ptk(pmk, aa, sa, anonce, snonce)
     kck = full_ptk[:16]
-    eapol = bytearray(build_eapol_m2(snonce))
+    # M1/M2 of one round share the same replay counter (here 1); M3 uses the
+    # next counter (2). The capture must pair ANonce<->SNonce by replay counter.
+    eapol = bytearray(build_eapol_m2(snonce, replay=1))
     mic = hmac.new(kck, bytes(eapol), hashlib.sha1).digest()[:16]
     # store eapol WITH real mic (as captured); verify re-zeroes before computing
     eapol[MIC_OFFSET:MIC_OFFSET+16] = mic
@@ -81,16 +82,32 @@ def main():
     # M2 frame (STA->AP): toDS=1 -> flags 0x01
     m2 = dot11_data(0x01, aa, sa, aa, bytes(eapol))
     # M1 frame (AP->STA): fromDS=1 -> flags 0x02, carries ANonce, no MIC
-    eapol_m1 = bytearray(build_eapol_m2(anonce))  # reuse layout, nonce=anonce
+    eapol_m1 = bytearray(build_eapol_m2(anonce, replay=1))  # same round as M2
     # patch key_info to M1 (ver2, pairwise, ACK bit7): 0x008A, and zero mic
     eapol_m1[5:7] = struct.pack('>H', 0x008A)
     eapol_m1[MIC_OFFSET:MIC_OFFSET+16] = b'\x00' * 16
     m1 = dot11_data(0x02, sa, aa, aa, bytes(eapol_m1))
-    # M3 frame (AP->STA): also carries ANonce, with ACK+MIC+Secure+Install set
-    eapol_m3 = bytearray(build_eapol_m2(anonce))
+    # M3 frame (AP->STA): also carries ANonce, replay = M2.replay + 1 (=2)
+    eapol_m3 = bytearray(build_eapol_m2(anonce, replay=2))
     eapol_m3[5:7] = struct.pack('>H', 0x03CA)  # ver2+pairwise+install+ack+mic+secure
     eapol_m3[MIC_OFFSET:MIC_OFFSET+16] = b'\x00' * 16
     m3 = dot11_data(0x02, sa, aa, aa, bytes(eapol_m3))
+    # DECOY M1: a DIFFERENT handshake round (different ANonce, replay 9). The
+    # capture must NOT pair this stray ANonce with the real M2 (replay 1).
+    anonce_b = bytes(range(64, 96))        # 40..5f, != real ANonce
+    eapol_d = bytearray(build_eapol_m2(anonce_b, replay=9))
+    eapol_d[5:7] = struct.pack('>H', 0x008A)
+    eapol_d[MIC_OFFSET:MIC_OFFSET+16] = b'\x00' * 16
+    decoy_m1 = dot11_data(0x02, sa, aa, aa, bytes(eapol_d))
+    # DECOY from a DIFFERENT AP but the SAME replay counter (1) as the real M2.
+    # In a busy channel many APs use low replay counters, so pairing by replay
+    # counter alone would mis-pair this stray ANonce; pairing must also match the
+    # AP (BSSID) the M2 is addressed to.
+    other_ap = bytes.fromhex('02ffffffffff')
+    eapol_o = bytearray(build_eapol_m2(anonce_b, replay=1))
+    eapol_o[5:7] = struct.pack('>H', 0x008A)
+    eapol_o[MIC_OFFSET:MIC_OFFSET+16] = b'\x00' * 16
+    decoy_other_ap = dot11_data(0x02, sa, other_ap, other_ap, bytes(eapol_o))
     # a beacon (mgmt) frame that must be ignored by the EAPOL parser
     beacon = bytes([0x80, 0x00, 0x00, 0x00]) + b'\xff'*6 + aa + aa + b'\x00\x00' + b'\x00'*12
 
@@ -110,6 +127,8 @@ def main():
     out.append(c_arr('M1_FRAME', m1)); out.append('#define M1_LEN %d' % len(m1))
     out.append(c_arr('M2_FRAME', m2)); out.append('#define M2_LEN %d' % len(m2))
     out.append(c_arr('M3_FRAME', m3)); out.append('#define M3_LEN %d' % len(m3))
+    out.append(c_arr('DECOY_M1_FRAME', decoy_m1)); out.append('#define DECOY_M1_LEN %d' % len(decoy_m1))
+    out.append(c_arr('DECOY_OTHER_AP_FRAME', decoy_other_ap)); out.append('#define DECOY_OTHER_AP_LEN %d' % len(decoy_other_ap))
     out.append(c_arr('BEACON_FRAME', beacon)); out.append('#define BEACON_LEN %d' % len(beacon))
 
     dst = os.path.join(os.path.dirname(__file__), '..', 'test', 'kat_vectors.h')

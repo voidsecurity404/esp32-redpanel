@@ -1,6 +1,8 @@
 // Evil Twin mode: one-button coordinated attack with cryptographic proof.
-// Phases: CAPTURE (deauth + handshake) -> TWIN (clone AP + portal) ->
-// FINISH (password verified, attack stopped). For authorized testing only.
+// Phases: CAPTURE (deauth + grab the real handshake) -> TWIN (WPA2 clone with
+// the SAME SSID so the victim's OS shows its native password prompt; each
+// victim's 4-way handshake is captured as proof) -> FINISH. The operator joins
+// the clone with ET_CLONE_PSK to reach /panel. For authorized testing only.
 #pragma once
 #include <Arduino.h>
 #include "wpa_verify.h"
@@ -14,13 +16,18 @@ void    etStop();
 void    etTick();                 // phase/radio state machine (hardware)
 EtPhase etPhase();
 
-// Record one captured credential attempt: verify against the handshake,
-// append to the evidence log; a correct password moves to FINISH.
-void    etHarvest(const String& staMac, const String& pass);
+// Record one captured victim handshake as an evidence row (deduplicated by
+// the victim's MAC). Called by etTick when a handshake completes.
+void    etOnHandshake(const Handshake& hs);
+
+// Verify a candidate password against every captured handshake, updating each
+// row's result to correct/wrong. Returns how many rows now verify as correct.
+int     etVerify(const String& candidate);
 
 String  etStatusJson();
-String  etEvidenceJson();         // passwords masked
-size_t  etEvidenceCsv(char* out, size_t cap);  // passwords full, CSV-escaped
+String  etEvidenceJson();
+size_t  etEvidenceCsv(char* out, size_t cap);  // CSV-escaped
+size_t  etEvidenceHc22000(uint8_t* out, size_t cap);  // hashcat 22000, all handshakes
 void    etEvidenceClear();
 
 #ifdef PIO_UNIT_TESTING

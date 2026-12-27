@@ -6,6 +6,8 @@
 #include "wpa_verify.h"
 
 void hsReset();
+// Restrict capture to one AP (BSSID); nullptr or all-zero captures any AP.
+void hsSetTarget(const uint8_t bssid[6]);
 // Feed one raw 802.11 frame (as delivered by the promiscuous RX callback).
 void hsFeed(const uint8_t* frame, uint16_t len);
 bool hsHave();                 // true once M1 (ANonce) and M2 (SNonce+MIC) seen
