@@ -1,250 +1,252 @@
 # ESP32-S3 Recon Panel
 
-A phone-controlled **Wi-Fi & BLE security-testing tool** built from scratch for the
-**ESP32-S3**, written in C++ on the Arduino-ESP32 core (ESP-IDF 5). The board runs its
-own Wi-Fi access point and serves a single-page web control panel: power it from a phone
-over USB-C, join its Wi-Fi, open the panel in a browser, and run reconnaissance, attacks
-and defensive detection entirely from the handset — no app, no cloud, no internet.
+Инструмент для тестирования безопасности **Wi-Fi и BLE**, собранный с нуля на плате
+**ESP32-S3** и написанный на C++ (ядро Arduino-ESP32, ESP-IDF 5). Плата поднимает свою
+Wi-Fi-точку доступа и отдаёт одностраничную веб-панель: питаешь её от телефона по
+USB-C, подключаешься к её сети, открываешь панель в браузере — и ведёшь разведку,
+атаки и защитное обнаружение прямо с телефона. Ни приложения, ни облака, ни интернета.
 
-Everything — the raw 802.11 frame injection, the WPA2 crypto, the EAPOL handshake and
-PMKID parsers, the evil-twin state machine and the rogue-AP detector — is hand-written
-and covered by on-device unit tests.
+Вся начинка написана руками: инъекция сырых кадров 802.11, криптография WPA2, разбор
+EAPOL-рукопожатия и PMKID, конечный автомат «злого двойника» и детектор поддельных
+точек. Чистая логика покрыта юнит-тестами, которые выполняются на самой плате.
 
-> ### ⚠️ Authorized / lab use only
-> This firmware is for **learning** and for security testing on networks and devices you
-> **own or have explicit written permission to test**. Deauthentication, evil-twin
-> cloning and credential capture against networks you do not control are illegal in most
-> jurisdictions. You are responsible for how you use it. It ships with on-screen
-> "authorized use only" warnings for a reason — keep them in mind.
-
----
-
-## Table of contents
-
-- [What it can do](#what-it-can-do)
-- [How it works (architecture)](#how-it-works-architecture)
-- [Hardware](#hardware)
-- [Build & flash](#build--flash)
-- [Using the panel](#using-the-panel)
-- [Technical deep-dive](#technical-deep-dive)
-- [Testing](#testing)
-- [Project layout](#project-layout)
-- [Honest limitations](#honest-limitations)
-- [License](#license)
+> ### ⚠️ Только для обучения и авторизованного тестирования
+> Эта прошивка — для **обучения** и тестирования безопасности на сетях и устройствах,
+> которыми вы **владеете или на которые есть явное письменное разрешение**.
+> Деаутентификация, клонирование точки и перехват учётных данных на чужих сетях
+> **незаконны** в большинстве юрисдикций. Ответственность за применение целиком на вас.
+> В интерфейсе не зря стоят предупреждения «только авторизованно».
 
 ---
 
-## What it can do
+## Содержание
 
-The panel is organised into eight tabs. The UI is in Russian (deliberately — the device
-is a native-looking tool); this README documents each tab in English.
+- [Что умеет](#что-умеет)
+- [Как это устроено (архитектура)](#как-это-устроено-архитектура)
+- [Железо](#железо)
+- [Сборка и прошивка](#сборка-и-прошивка)
+- [Работа с панелью](#работа-с-панелью)
+- [Техника под капотом](#техника-под-капотом)
+- [Тесты](#тесты)
+- [Структура проекта](#структура-проекта)
+- [Честные ограничения](#честные-ограничения)
+- [Лицензия](#лицензия)
 
-| Tab (UI) | Module | What it does |
+---
+
+## Что умеет
+
+Панель разбита на восемь вкладок. Интерфейс намеренно на русском — устройство выглядит
+как «родной» инструмент.
+
+| Вкладка | Модуль | Что делает |
 |---|---|---|
-| **РАЗВЕДКА** · Recon | `main.cpp` | Async Wi-Fi scanner: SSID, BSSID, channel, encryption, RSSI. Auto-refresh mode. Picks targets for every other tool. |
-| **АТАКА** · Attack | `net_raw` | Raw 802.11 **deauthentication** (frame injection with tunable burst rate), **beacon spam** (flood of fake SSIDs), and a **sniffer** that counts management/data/control frames, beacons, probes and lists seen clients. |
-| **ДВОЙНИК** · Evil Twin | `eviltwin` | One-button evil twin: deauth the real AP, capture its 4-way-handshake as a verification oracle, raise an **open clone** of the same SSID with a **captive portal** that mimics the phone's native "enter Wi-Fi password" sheet, and harvest the typed password **in plaintext** — then grade it correct/wrong against the captured handshake. |
-| **PMKID** | `pmkid` | **Clientless PMKID capture**: grabs the RSN PMKID from the AP's first EAPOL frame (M1) and exports a ready-to-crack `hashcat -m 22000` line. A live M1 counter tells you whether the AP even emits a PMKID. |
-| **ПОРТАЛ** · Portal | `portal` | Standalone **captive portal**: turns the AP open with a chosen SSID and serves a configurable login page; captured credentials land in the Logs tab. |
-| **BLE** | `ble_ops` | Bluetooth Low-Energy **scanner** (name, MAC, RSSI) and **beacon spam**, via NimBLE. |
-| **ЗАЩИТА** · Defense (WIDS) | `wids` | **Rogue-AP / evil-twin detector**: scans the air and flags one SSID advertised by several BSSIDs — raising an **ALERT** when an *open* AP impersonates a *secured* network (the captive-portal signature), and only an **INFO** for same-security duplicates (ordinary mesh). The defensive counterpart to the tool's own attacks. |
-| **ЛОГИ** · Logs | `portal`/`eviltwin` | Captured credentials and harvested passwords, with CSV and `hashcat 22000` export. |
+| **РАЗВЕДКА** | `main.cpp` | Асинхронный Wi-Fi-сканер: SSID, BSSID, канал, шифрование, уровень сигнала. Автообновление. Отсюда выбираются цели для всех остальных инструментов. |
+| **АТАКА** | `net_raw` | Сырая **деаутентификация** (инъекция 802.11 с настраиваемым темпом), **спам маяков** (поток поддельных SSID) и **сниффер**, считающий управляющие/данные/контрольные кадры, маяки, пробы и список замеченных клиентов. |
+| **ДВОЙНИК** | `eviltwin` | «Злой двойник» в одну кнопку: деаут реальной точки, захват её 4-стороннего рукопожатия как оракула проверки, поднятие **открытого клона** того же SSID с **каптивным порталом**, похожим на системное окно «введите пароль Wi-Fi», и перехват набранного пароля **в открытом виде** — с оценкой «верно/неверно» по захваченному рукопожатию. |
+| **PMKID** | `pmkid` | **Захват PMKID без клиента**: берёт PMKID из первого кадра EAPOL (M1) от точки и отдаёт готовую строку для `hashcat -m 22000`. Счётчик M1 показывает, выдаёт ли точка PMKID вообще. |
+| **ПОРТАЛ** | `portal` | Отдельный **каптивный портал**: делает точку открытой с выбранным SSID и отдаёт настраиваемую страницу входа; перехваченное попадает во вкладку ЛОГИ. |
+| **BLE** | `ble_ops` | **Сканер** Bluetooth Low Energy (имя, MAC, RSSI) и **спам** BLE-маяков через NimBLE. |
+| **ЗАЩИТА** (WIDS) | `wids` | **Детектор поддельных точек / злых двойников**: сканирует эфир и отмечает один SSID на нескольких BSSID — поднимает **ТРЕВОГУ**, когда *открытая* точка выдаёт себя за *защищённую* сеть (признак каптивного портала), и лишь **ИНФО** для дубликатов с той же защитой (обычный mesh). Защитный противовес собственным атакам инструмента. |
+| **ЛОГИ** | `portal`/`eviltwin` | Перехваченные учётные данные и пароли с экспортом в CSV и `hashcat 22000`. |
 
-Supporting crypto/parsing modules used across the tabs:
+Вспомогательные модули криптографии и разбора, используемые на разных вкладках:
 
-- **`wpa_verify`** — WPA2-PSK verification: PBKDF2-HMAC-SHA1 (passphrase → PMK), PTK
-  derivation, and an EAPOL-MIC check that tells a correct password from a wrong one.
-- **`handshake`** — EAPOL message 1/2 capture (ANonce from M1/M3, SNonce + MIC from M2),
-  with **PCAP export** for Wireshark / hashcat.
-
----
-
-## How it works (architecture)
-
-```
-   phone ──USB-C (power only)──▶  ESP32-S3
-   phone ──Wi-Fi──────────────▶  "recon-panel" softAP ──▶ http://192.168.4.1/panel
-                                         │
-                                         ├─ async web server  (ESPAsyncWebServer)
-                                         ├─ promiscuous RX     (802.11 sniffing)
-                                         ├─ raw TX             (deauth / beacon injection)
-                                         └─ NimBLE             (BLE scan / spam)
-```
-
-- **One 2.4 GHz radio does everything.** The ESP32-S3 runs its softAP *and* promiscuous
-  monitor mode at the same time, so the panel stays reachable while the device sniffs.
-- **The control AP lives on channel 1.** Attacks that need another channel (deauth,
-  PMKID, evil-twin, scanning) retune the radio and **restore it when they finish or time
-  out**, so the panel comes back on its own.
-- **Pure, hardware-free logic.** The frame parsers and crypto (`wpa_verify`, `handshake`,
-  `pmkid`, `wids`) take plain byte buffers and have **no Wi-Fi/hardware includes**, which
-  is what makes them unit-testable off the radio (see [Testing](#testing)).
-- **Served from flash.** The entire single-page panel (`webpage.h`) is inlined — no CDN,
-  no external assets — because the phone joins the ESP32 with no internet.
-
-**Stack:** Arduino-ESP32 (IDF 5) · ESPAsyncWebServer + AsyncTCP · ArduinoJson 7 ·
-NimBLE-Arduino 2 · LittleFS · built with PlatformIO.
+- **`wpa_verify`** — проверка WPA2-PSK: PBKDF2-HMAC-SHA1 (пароль → PMK), вывод PTK и
+  проверка MIC EAPOL, которая отличает верный пароль от неверного.
+- **`handshake`** — захват кадров EAPOL M1/M2 (ANonce из M1/M3, SNonce и MIC из M2) с
+  **экспортом в PCAP** для Wireshark / hashcat.
 
 ---
 
-## Hardware
+## Как это устроено (архитектура)
+
+```
+   телефон ──USB-C (только питание)──▶  ESP32-S3
+   телефон ──Wi-Fi───────────────────▶  точка "recon-panel" ──▶ http://192.168.4.1/panel
+                                               │
+                                               ├─ асинхронный веб-сервер (ESPAsyncWebServer)
+                                               ├─ promiscuous RX         (сниффинг 802.11)
+                                               ├─ сырой TX               (инъекция деаут/маяков)
+                                               └─ NimBLE                 (скан/спам BLE)
+```
+
+- **Одно радио 2,4 ГГц делает всё сразу.** ESP32-S3 одновременно держит свою точку
+  доступа *и* работает в неразборчивом (promiscuous) режиме мониторинга, поэтому панель
+  остаётся доступной, пока устройство слушает эфир.
+- **Панель живёт на 1-м канале.** Атаки, которым нужен другой канал (деаут, PMKID,
+  двойник, скан), перестраивают радио и **возвращают его обратно**, когда заканчиваются
+  или срабатывает таймаут, — панель восстанавливается сама.
+- **Чистая логика без железа.** Парсеры кадров и криптография (`wpa_verify`, `handshake`,
+  `pmkid`, `wids`) принимают обычные байтовые буферы и **не тянут Wi-Fi/аппаратные
+  заголовки** — именно поэтому их можно проверять юнит-тестами в отрыве от радио
+  (см. [Тесты](#тесты)).
+- **Всё отдаётся из флеша.** Панель (`webpage.h`) целиком встроена в прошивку — без CDN и
+  внешних файлов, ведь телефон подключается к плате без интернета.
+
+**Стек:** Arduino-ESP32 (IDF 5) · ESPAsyncWebServer + AsyncTCP · ArduinoJson 7 ·
+NimBLE-Arduino 2 · LittleFS · сборка на PlatformIO.
+
+---
+
+## Железо
 
 | | |
 |---|---|
-| Chip | ESP32-S3 (dual-core Xtensa LX7 @ 240 MHz, Wi-Fi 2.4 GHz, Bluetooth 5 LE) |
-| PSRAM | 8 MB |
-| Flash | 16 MB (custom partition table: ~4 MB app + ~12 MB LittleFS) |
-| USB | native USB / CH343 bridge → `/dev/ttyACM0` |
-| Power | USB-C from a phone, power bank or PC |
+| Чип | ESP32-S3 (двухъядерный Xtensa LX7 @ 240 МГц, Wi-Fi 2,4 ГГц, Bluetooth 5 LE) |
+| PSRAM | 8 МБ |
+| Flash | 16 МБ (своя таблица разделов: ~4 МБ приложение + ~12 МБ LittleFS) |
+| USB | нативный USB / мост CH343 → `/dev/ttyACM0` |
+| Питание | USB-C от телефона, повербанка или ПК |
 
-Any ESP32-S3 dev board works; adjust `upload_port` / flash size in `platformio.ini` if
-yours differs.
+Подойдёт любая плата ESP32-S3; при отличиях поправьте `upload_port` и размер флеша в
+`platformio.ini`.
 
 ---
 
-## Build & flash
+## Сборка и прошивка
 
-Requires [PlatformIO](https://platformio.org/).
+Нужен [PlatformIO](https://platformio.org/).
 
 ```bash
-pio run                 # compile
-pio run -t upload       # flash to the board
-pio device monitor      # serial logs @ 115200
+pio run                 # собрать
+pio run -t upload       # прошить плату
+pio device monitor      # логи по serial @ 115200
 
-pio test -e esp32-s3    # run the on-device unit-test suite
+pio test -e esp32-s3    # прогнать набор юнит-тестов на плате
 ```
 
-Dependencies are pulled automatically from `platformio.ini` (ArduinoJson, NimBLE,
-AsyncTCP, ESPAsyncWebServer).
+Зависимости тянутся автоматически из `platformio.ini` (ArduinoJson, NimBLE, AsyncTCP,
+ESPAsyncWebServer).
 
 ---
 
-## Using the panel
+## Работа с панелью
 
-1. **Power** the board from a phone/power bank over USB-C.
-2. **Join** its Wi-Fi:
+1. **Запитайте** плату от телефона/повербанка по USB-C.
+2. **Подключитесь** к её Wi-Fi:
    - SSID: `recon-panel`
-   - Password: `redteam123`
-   - (change both in `src/config.h`)
-3. **Open** `http://192.168.4.1/panel` in a browser.
-4. Start on **РАЗВЕДКА** → scan → the picked network auto-fills the target fields on the
-   other tabs.
+   - Пароль: `redteam123`
+   - (оба меняются в `src/config.h`)
+3. **Откройте** `http://192.168.4.1/panel` в браузере.
+4. Начните с **РАЗВЕДКИ** → скан → выбранная сеть сама подставится в поля цели на
+   остальных вкладках.
 
-**Good to know**
+**Полезно знать**
 
-- During a Wi-Fi scan, a deauth or a PMKID/evil-twin run, the radio leaves channel 1, so
-  the panel blips for a few seconds — the phone re-joins automatically; wait ~10–15 s.
-- Attacks are time-boxed and auto-stop (and deauth stops the instant a handshake/PMKID is
-  caught), releasing the channel so the panel returns.
-
----
-
-## Technical deep-dive
-
-### Deauthentication (`net_raw`)
-Builds raw 802.11 deauth frames and injects them with the IDF raw-TX path (an
-`ieee80211_raw_frame_sanity_check` override lets the hand-built frames through). Burst
-rate is tunable: an aggressive, zero-interval flood forces clients off fast; a gentler
-interval keeps the operator's own link alive. 802.11w (PMF) networks ignore unprotected
-deauth — that is a protocol fact, not a bug.
-
-### WPA2 handshake & verification (`handshake` + `wpa_verify`)
-The sniffer recognises the EAPOL LLC (`AA-AA-03-00-00-00-88-8E`) and classifies
-EAPOL-Key frames by their key-info bits: **M1** (ACK set, MIC clear) carries the AP's
-ANonce; **M2** (MIC set) carries the client's SNonce and MIC. From a passphrase guess,
-`wpa_verify` derives the PMK (PBKDF2-HMAC-SHA1, 4096 iterations, SSID as salt), then the
-PTK, then checks the EAPOL MIC — a match means the guess is the real key. Captured
-handshakes export as **PCAP**.
-
-### Clientless PMKID (`pmkid`)
-Many APs include a **PMKID** in the first EAPOL frame of association —
-`PMKID = HMAC-SHA1-128(PMK, "PMK Name" || AP_MAC || STA_MAC)` — carried as an RSN KDE
-(`00-0F-AC`, data-type `0x04`). Because it comes **from the AP in a single frame**, no
-client M2 and no full 4-way exchange are needed; a deauth burst just nudges clients to
-re-associate so the AP re-emits M1. The capture exports as a hashcat **`WPA*01`** line
-(`-m 22000`). An M1-seen counter distinguishes "this AP doesn't emit a PMKID" from "no
-re-association happened".
-
-### Evil twin (`eviltwin`)
-A phase machine: **CAPTURE** (deauth the target + grab its handshake as a correctness
-oracle) → **TWIN** (raise an *open* clone of the SSID + a captive portal styled like the
-OS's native Wi-Fi password prompt, with continuous deauth so only the clone is usable).
-The victim's typed password is harvested **in plaintext** and then **graded correct or
-wrong** against the real handshake. Evidence exports as CSV and `hashcat 22000`.
-
-### Rogue-AP detector / WIDS (`wids`)
-Pure analysis over a scan. Groups APs by SSID, counts distinct BSSIDs, and classifies
-each multi-BSSID group:
-- **open-clone → ALERT** — an open AP sharing a secured network's name (the evil-twin /
-  captive-portal signature).
-- **dup-ssid → INFO** — same SSID, same security on several BSSIDs (almost always a
-  legitimate mesh), so the detector doesn't cry wolf on every mesh router.
+- Во время скана, деаута или запуска PMKID/двойника радио уходит с 1-го канала, поэтому
+  панель пропадает на несколько секунд — телефон переподключается сам, подождите ~10–15 с.
+- Атаки ограничены по времени и останавливаются сами (а деаут останавливается в тот же
+  миг, когда пойман handshake/PMKID), освобождая канал, — панель возвращается.
 
 ---
 
-## Testing
+## Техника под капотом
 
-Built test-first, with the pure logic exercised by **on-device Unity tests** — the whole
-suite runs on the ESP32 itself:
+### Деаутентификация (`net_raw`)
+Собирает сырые кадры деаут 802.11 и шлёт их через raw-TX IDF (переопределение
+`ieee80211_raw_frame_sanity_check` пропускает кадры, собранные вручную). Темп настраивается:
+агрессивный поток без пауз быстро выбивает клиентов, мягкий интервал сохраняет живой
+линк оператора. Сети с 802.11w (PMF) игнорируют незащищённый деаут — это факт протокола,
+а не баг.
+
+### Рукопожатие и проверка WPA2 (`handshake` + `wpa_verify`)
+Сниффер узнаёт EAPOL по LLC (`AA-AA-03-00-00-00-88-8E`) и различает кадры EAPOL-Key по
+битам key-info: **M1** (ACK установлен, MIC чист) несёт ANonce точки; **M2** (MIC
+установлен) несёт SNonce и MIC клиента. Из пароля-кандидата `wpa_verify` выводит PMK
+(PBKDF2-HMAC-SHA1, 4096 итераций, SSID как соль), затем PTK, затем проверяет MIC EAPOL —
+совпало, значит это настоящий ключ. Рукопожатия выгружаются в **PCAP**.
+
+### PMKID без клиента (`pmkid`)
+Многие точки кладут **PMKID** в первый кадр EAPOL при подключении —
+`PMKID = HMAC-SHA1-128(PMK, "PMK Name" || AP_MAC || STA_MAC)` — внутри RSN KDE
+(`00-0F-AC`, тип `0x04`). Так как он приходит **от точки одним кадром**, полное
+4-стороннее рукопожатие и клиентский M2 не нужны; деаут лишь подталкивает клиентов
+переподключиться, чтобы точка снова прислала M1. Захват выгружается строкой hashcat
+**`WPA*01`** (`-m 22000`). Счётчик увиденных M1 отличает «эта точка не выдаёт PMKID» от
+«переподключения не было».
+
+### Злой двойник (`eviltwin`)
+Конечный автомат: **ЗАХВАТ** (деаут цели + её рукопожатие как оракул корректности) →
+**ДВОЙНИК** (открытый клон SSID + каптивный портал в стиле системного окна ввода пароля,
+с непрерывным деаутом, чтобы работал только клон). Набранный жертвой пароль
+перехватывается **в открытом виде** и тут же **проверяется на верность** по реальному
+рукопожатию. Доказательства выгружаются в CSV и `hashcat 22000`.
+
+### Детектор поддельных точек / WIDS (`wids`)
+Чистый анализ скана. Группирует точки по SSID, считает уникальные BSSID и классифицирует
+каждую группу с несколькими BSSID:
+- **открытый клон → ТРЕВОГА** — открытая точка с именем защищённой сети (признак
+  злого двойника / каптивного портала).
+- **дубликат → ИНФО** — тот же SSID и та же защита на нескольких BSSID (почти всегда
+  легальный mesh), чтобы детектор не поднимал ложную тревогу на каждый mesh-роутер.
+
+---
+
+## Тесты
+
+Собрано по TDD: чистая логика покрыта **юнит-тестами Unity, которые выполняются на самой
+ESP32** — весь набор прогоняется на плате:
 
 ```bash
 pio test -e esp32-s3
 ```
 
-**39 test cases across 6 suites:** `test_wpa_verify`, `test_handshake`, `test_eviltwin`,
-`test_portal`, `test_pmkid`, `test_wids`. The crypto/parsing suites run against
-**known-answer test vectors** generated by `scripts/gen_handshake.py` (`test/kat_vectors.h`):
-real EAPOL frames, a real PMKID-bearing M1, and the expected PMK/MIC/PMKID values. The
-same `src/` is compiled into the test build (`test_build_src = yes`); `setup()`/`loop()`
-are guarded out under `PIO_UNIT_TESTING` so they don't clash with the runner.
+**39 тестов в 6 наборах:** `test_wpa_verify`, `test_handshake`, `test_eviltwin`,
+`test_portal`, `test_pmkid`, `test_wids`. Криптографические наборы и наборы разбора
+проверяются по **эталонным векторам** (known-answer), которые генерирует
+`scripts/gen_handshake.py` (`test/kat_vectors.h`): реальные кадры EAPOL, настоящий M1 с
+PMKID и ожидаемые значения PMK/MIC/PMKID. Тот же `src/` компилируется в тестовую сборку
+(`test_build_src = yes`); `setup()`/`loop()` отключены под `PIO_UNIT_TESTING`, чтобы не
+мешать раннеру.
 
 ---
 
-## Project layout
+## Структура проекта
 
 ```
 src/
-  main.cpp          web server, routes, tool orchestration, loop ticks
-  webpage.h         single-page control panel (8 tabs, inlined, RU UI)
-  config.h          AP config, firmware version, MAC helpers
-  net_raw.*         raw 802.11: deauth injection, beacon spam
-  wpa_verify.*      WPA2-PSK: PBKDF2 → PMK → PTK → EAPOL-MIC check
-  handshake.*       EAPOL M1/M2 capture, nonces, PCAP export
-  eviltwin.*        evil-twin phase machine + plaintext harvest + oracle
-  pmkid.*           clientless PMKID capture + hashcat 22000 export
-  wids.*            rogue-AP / evil-twin detector
-  portal.* portal_pages.h   captive portal + credential capture
-  ble_ops.*         BLE scan + beacon spam (NimBLE)
+  main.cpp          веб-сервер, маршруты, оркестровка инструментов, тики loop
+  webpage.h         одностраничная панель (8 вкладок, встроена, UI на русском)
+  config.h          настройки точки, версия прошивки, помощники для MAC
+  net_raw.*         сырой 802.11: инъекция деаут, спам маяков
+  wpa_verify.*      WPA2-PSK: PBKDF2 → PMK → PTK → проверка MIC EAPOL
+  handshake.*       захват EAPOL M1/M2, нонсы, экспорт PCAP
+  eviltwin.*        автомат злого двойника + перехват в открытом виде + оракул
+  pmkid.*           захват PMKID без клиента + экспорт hashcat 22000
+  wids.*            детектор поддельных точек / злых двойников
+  portal.* portal_pages.h   каптивный портал + перехват учётных данных
+  ble_ops.*         скан и спам BLE (NimBLE)
 test/
-  test_*/           Unity suites (TDD)
-  kat_vectors.h     generated known-answer vectors
+  test_*/           наборы Unity (TDD)
+  kat_vectors.h     сгенерированные эталонные векторы
 scripts/
-  gen_handshake.py  regenerates the KAT vectors
-platformio.ini      board, deps, partitions, test config
-partitions.csv      16 MB layout (app + LittleFS)
+  gen_handshake.py  пересоздаёт эталонные векторы
+platformio.ini      плата, зависимости, разделы, настройки тестов
+partitions.csv      раскладка 16 МБ (приложение + LittleFS)
 ```
 
 ---
 
-## Honest limitations
+## Честные ограничения
 
-A single-radio ESP32 has real, physical limits — stated plainly because a security tool
-that over-promises is worse than useless:
+У ESP32 с одним радио есть реальные физические пределы — сказано прямо, потому что
+инструмент безопасности, который переобещает, хуже бесполезного:
 
-- **The panel blips during channel changes.** Scan, deauth, PMKID and evil-twin leave
-  channel 1; the phone re-joins when they finish. Unavoidable with one radio.
-- **PMKID / handshake capture needs an association event.** Deauth forces clients to
-  re-associate, but there must be **at least one active client**, and **not every AP
-  emits a PMKID**. PMF (802.11w) networks ignore the deauth entirely.
-- **You cannot hide a real AP's beacon.** Deauth disconnects a target's *clients*, but it
-  cannot remove the real AP from scan lists — that's cryptographically/physically
-  impossible with one radio (and jamming would kill our own clone too, and is illegal).
-- **Evil-twin password capture is social-engineering-dependent** — it works only if the
-  victim actually types their password into the portal.
+- **Панель пропадает при смене канала.** Скан, деаут, PMKID и двойник уходят с 1-го
+  канала; телефон переподключается, когда они закончатся. С одним радио иначе никак.
+- **Захват PMKID / рукопожатия требует события подключения.** Деаут заставляет клиентов
+  переподключиться, но нужен **хотя бы один активный клиент**, и **не каждая точка выдаёт
+  PMKID**. Сети с 802.11w (PMF) игнорируют деаут полностью.
+- **Скрыть реальную точку нельзя.** Деаут отключает *клиентов* цели, но не убирает саму
+  точку из списков сканирования — с одним радио это криптографически/физически
+  невозможно (а глушение убило бы и наш клон, и к тому же незаконно).
+- **Перехват пароля двойником зависит от социальной инженерии** — он сработает, только
+  если жертва действительно введёт пароль в портал.
 
 ---
 
-## License
+## Лицензия
 
-MIT — see [`LICENSE`](LICENSE). Built as a portfolio / learning project. Use responsibly
-and legally.
+MIT — см. [`LICENSE`](LICENSE). Сделано как портфолио / учебный проект. Используйте
+ответственно и законно.
