@@ -325,7 +325,7 @@ pwned_01</textarea>
     </div>
   </div>
 
-  <footer>ESP32-S3 Панель разведки · v0.8 · только авторизованное использование</footer>
+  <footer>ESP32-S3 Панель разведки · v0.8.1 · только авторизованное использование</footer>
 </div>
 <div class="toasts" id="toasts"></div>
 

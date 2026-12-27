@@ -149,17 +149,25 @@ static uint32_t s_lastHop = 0;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static uint32_t c_mgmt, c_data, c_ctrl, c_beacon, c_probe, c_deauth;
-static String   s_probeSsids[20]; static int s_probeN = 0;
-static String   s_clients[30];     static int s_clientN = 0;
+// Fixed-size storage: the sniffer RX callback runs in the Wi-Fi driver task
+// while holding the portMUX spinlock (interrupts disabled). Heap allocation is
+// unsafe in that state, so these are plain char buffers (no Arduino String /
+// malloc) and addUnique only does strcmp/strncpy into them.
+#define PROBE_SSID_W 33
+#define CLIENT_MAC_W 18
+static char s_probeSsids[20][PROBE_SSID_W]; static int s_probeN = 0;
+static char s_clients[30][CLIENT_MAC_W];    static int s_clientN = 0;
 
-static void addUnique(String* arr, int& n, int cap, const String& v) {
-  for (int i = 0; i < n; i++) if (arr[i] == v) return;
-  if (n < cap) arr[n++] = v;
+static void addUnique(char* arr, int stride, int& n, int cap, const char* v) {
+  for (int i = 0; i < n; i++) if (strcmp(arr + i * stride, v) == 0) return;
+  if (n < cap) { strncpy(arr + n * stride, v, stride - 1); arr[n * stride + stride - 1] = 0; n++; }
 }
 
 static void snifferCb(void* buf, wifi_promiscuous_pkt_type_t type) {
   const wifi_promiscuous_pkt_t* p = (wifi_promiscuous_pkt_t*)buf;
   const uint8_t* d = p->payload;
+  uint16_t L = p->rx_ctrl.sig_len;
+  if (L < 2) return;                            // need at least the frame-control field
   uint8_t fc = d[0];
   uint8_t ftype = (fc >> 2) & 0x3;
   uint8_t fsub  = (fc >> 4) & 0xf;
@@ -170,15 +178,17 @@ static void snifferCb(void* buf, wifi_promiscuous_pkt_type_t type) {
     if (fsub == 8) c_beacon++;
     else if (fsub == 4) {                       // probe request
       c_probe++;
-      char mac[18];
-      snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
-               d[10], d[11], d[12], d[13], d[14], d[15]);
-      addUnique(s_clients, s_clientN, 30, String(mac));
-      if (p->rx_ctrl.sig_len > 26 && d[24] == 0x00) {   // SSID tag
+      if (L >= 16) {                            // addr2 (source MAC) in bounds
+        char mac[18];
+        snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
+                 d[10], d[11], d[12], d[13], d[14], d[15]);
+        addUnique((char*)s_clients, CLIENT_MAC_W, s_clientN, 30, mac);
+      }
+      if (L > 26 && d[24] == 0x00) {            // SSID tag
         int len = d[25];
-        if (len > 0 && len <= 32 && 26 + len <= p->rx_ctrl.sig_len) {
+        if (len > 0 && len <= 32 && 26 + len <= L) {
           char ss[33]; memcpy(ss, &d[26], len); ss[len] = 0;
-          addUnique(s_probeSsids, s_probeN, 20, String(ss));
+          addUnique((char*)s_probeSsids, PROBE_SSID_W, s_probeN, 20, ss);
         }
       }
     }
@@ -209,15 +219,26 @@ void snifferStop() {
 bool snifferRunning() { return s_sniffOn; }
 
 String snifferStatsJson() {
-  JsonDocument doc;
+  // Snapshot the shared state under the spinlock into locals (no heap work here),
+  // then build the JSON outside the critical section.
+  uint32_t mgmt, data, ctrl, beacon, probe, deauth;
+  static char probes[20][PROBE_SSID_W]; static char clients[30][CLIENT_MAC_W];
+  int pN, cN;
   portENTER_CRITICAL(&s_mux);
-  doc["mgmt"] = c_mgmt; doc["data"] = c_data; doc["ctrl"] = c_ctrl;
-  doc["beacon"] = c_beacon; doc["probe"] = c_probe; doc["deauth"] = c_deauth;
-  JsonArray pr = doc["probeSsids"].to<JsonArray>();
-  for (int i = 0; i < s_probeN; i++) pr.add(s_probeSsids[i]);
-  JsonArray cl = doc["clients"].to<JsonArray>();
-  for (int i = 0; i < s_clientN; i++) cl.add(s_clients[i]);
+  mgmt = c_mgmt; data = c_data; ctrl = c_ctrl;
+  beacon = c_beacon; probe = c_probe; deauth = c_deauth;
+  pN = s_probeN; cN = s_clientN;
+  memcpy(probes, s_probeSsids, sizeof(probes));
+  memcpy(clients, s_clients, sizeof(clients));
   portEXIT_CRITICAL(&s_mux);
+
+  JsonDocument doc;
+  doc["mgmt"] = mgmt; doc["data"] = data; doc["ctrl"] = ctrl;
+  doc["beacon"] = beacon; doc["probe"] = probe; doc["deauth"] = deauth;
+  JsonArray pr = doc["probeSsids"].to<JsonArray>();
+  for (int i = 0; i < pN; i++) pr.add((const char*)probes[i]);
+  JsonArray cl = doc["clients"].to<JsonArray>();
+  for (int i = 0; i < cN; i++) cl.add((const char*)clients[i]);
   doc["channel"] = s_sniffChan;
   doc["running"] = s_sniffOn;
   String out; serializeJson(doc, out); return out;
@@ -246,7 +267,10 @@ void rawTick() {
     sendDeauthBurst();
     s_lastDeauth = now;
   }
-  if (s_sniffOn && s_sniffChan == 0 && now - s_lastHop > 250) {
+  // Hop channels only for a standalone hopping sniffer. If a deauth is pinning a
+  // channel (deauth / PMKID / evil-twin all drive deauthStart), do not hop —
+  // otherwise the radio is dragged off the target channel every 250 ms.
+  if (s_sniffOn && s_sniffChan == 0 && !s_deauthOn && now - s_lastHop > 250) {
     static uint8_t ch = 1;
     ch = (ch % 13) + 1;
     esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);

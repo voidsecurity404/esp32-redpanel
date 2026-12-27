@@ -86,6 +86,10 @@ VerifyResult wpaVerify(const char* candidate, const char* ssid, const Handshake&
   if (!hs.valid) return VERIFY_NO_HANDSHAKE;
   if (hs.eapol2Len < WPA_MIC_OFFSET + 16 || hs.eapol2Len > sizeof(hs.eapol2))
     return VERIFY_WRONG;
+  // Only HMAC-MD5 (ver1) and HMAC-SHA1 (ver2) MICs are computed here. A ver3
+  // (AES-128-CMAC) handshake would never match, so report it as unsupported
+  // rather than silently claiming the candidate is WRONG.
+  if (hs.keyVer != 1 && hs.keyVer != 2) return VERIFY_UNSUPPORTED;
 
   uint8_t pmk[32];
   if (!wpaPmk(candidate, ssid, pmk)) return VERIFY_WRONG;

@@ -90,6 +90,7 @@ void hsFeed(const uint8_t* frame, uint16_t len) {
   bool toDS = fc1 & 0x01, fromDS = fc1 & 0x02;
   uint8_t subtype = (fc0 >> 4) & 0xf;
   uint16_t hdr = (subtype & 0x08) ? 26 : 24;          // QoS data has +2
+  if (toDS && fromDS) hdr += 6;                        // 4-address (WDS/mesh) frame
   // need the full EAPOL-Key up to and including the 16-byte MIC at offset 81
   if (len < hdr + 8 + 97) return;                     // header + LLC + EAPOL thru MIC
 
@@ -134,6 +135,7 @@ void hsFeed(const uint8_t* frame, uint16_t len) {
     memcpy(s_m1raw, s_acks[ai].raw, s_m1rawLen);
     s_m2rawLen = len > 256 ? 256 : len;
     memcpy(s_m2raw, frame, s_m2rawLen);
+    __sync_synchronize();        // publish all fields before the valid flag (dual-core)
     s_hs.valid = true;
   }
 }

@@ -27,9 +27,10 @@ void pmkidFeed(const uint8_t* frame, uint16_t len) {
   uint8_t fc0 = frame[0];
   if (((fc0 >> 2) & 0x3) != 2) return;                 // data frames only
   uint8_t fc1 = frame[1];
-  bool toDS = fc1 & 0x01;
+  bool toDS = fc1 & 0x01, fromDS = fc1 & 0x02;
   uint8_t subtype = (fc0 >> 4) & 0xf;
   uint16_t hdr = (subtype & 0x08) ? 26 : 24;           // QoS data has +2
+  if (toDS && fromDS) hdr += 6;                         // 4-address (WDS/mesh) frame
   if (len < hdr + 8 + 99) return;                      // header + LLC + EAPOL thru key-data-len
 
   const uint8_t* llc = frame + hdr;
@@ -67,6 +68,7 @@ void pmkidFeed(const uint8_t* frame, uint16_t len) {
       memcpy(s_cap.pmkid, b + 4, 16);
       memcpy(s_cap.apMac, ap, 6);
       memcpy(s_cap.staMac, sta, 6);
+      __sync_synchronize();     // publish fields before the valid flag (dual-core)
       s_cap.valid = true;
       return;
     }

@@ -9,23 +9,33 @@ static bool s_inited = false;
 // ---- Scan ----
 static bool     s_scanOn = false;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-struct BleDev { String name, mac; int rssi; };
+// Plain char buffers, not Arduino String: addDev runs in the NimBLE callback
+// task under the portMUX spinlock, where heap allocation is unsafe.
+struct BleDev { char name[32]; char mac[18]; int rssi; };
 static BleDev s_devs[40];
 static int    s_devN = 0;
 
-static void addDev(const String& name, const String& mac, int rssi) {
+static void addDev(const char* name, const char* mac, int rssi) {
   portENTER_CRITICAL(&s_mux);
   for (int i = 0; i < s_devN; i++) {
-    if (s_devs[i].mac == mac) { s_devs[i].rssi = rssi; portEXIT_CRITICAL(&s_mux); return; }
+    if (strcmp(s_devs[i].mac, mac) == 0) { s_devs[i].rssi = rssi; portEXIT_CRITICAL(&s_mux); return; }
   }
-  if (s_devN < 40) { s_devs[s_devN++] = {name, mac, rssi}; }
+  if (s_devN < 40) {
+    BleDev& e = s_devs[s_devN];
+    strncpy(e.name, name, sizeof(e.name) - 1); e.name[sizeof(e.name) - 1] = 0;
+    strncpy(e.mac,  mac,  sizeof(e.mac)  - 1); e.mac[sizeof(e.mac)  - 1] = 0;
+    e.rssi = rssi;
+    s_devN++;
+  }
   portEXIT_CRITICAL(&s_mux);
 }
 
 class ScanCB : public NimBLEScanCallbacks {
   void onResult(const NimBLEAdvertisedDevice* d) override {
-    String nm = d->haveName() ? String(d->getName().c_str()) : String("");
-    addDev(nm, String(d->getAddress().toString().c_str()), d->getRSSI());
+    // c_str() temporaries live until the end of this full expression, i.e.
+    // through the addDev() call, which copies them immediately.
+    addDev(d->haveName() ? d->getName().c_str() : "",
+           d->getAddress().toString().c_str(), d->getRSSI());
   }
   void onScanEnd(const NimBLEScanResults& results, int reason) override {
     s_scanOn = false;
@@ -51,18 +61,23 @@ void bleScanStop() {
 bool bleScanRunning() { return s_scanOn; }
 
 String bleScanJson() {
+  // Snapshot under the spinlock (no heap work), then build JSON outside it.
+  static BleDev snap[40]; int n;
+  portENTER_CRITICAL(&s_mux);
+  n = s_devN;
+  memcpy(snap, s_devs, sizeof(snap));
+  portEXIT_CRITICAL(&s_mux);
+
   JsonDocument doc;
   doc["running"] = s_scanOn;
   JsonArray arr = doc["devices"].to<JsonArray>();
-  portENTER_CRITICAL(&s_mux);
-  for (int i = 0; i < s_devN; i++) {
+  for (int i = 0; i < n; i++) {
     JsonObject o = arr.add<JsonObject>();
-    o["name"] = s_devs[i].name.length() ? s_devs[i].name : String("(no name)");
-    o["mac"]  = s_devs[i].mac;
-    o["rssi"] = s_devs[i].rssi;
+    o["name"] = snap[i].name[0] ? (const char*)snap[i].name : "(no name)";
+    o["mac"]  = (const char*)snap[i].mac;
+    o["rssi"] = snap[i].rssi;
   }
-  doc["count"] = s_devN;
-  portEXIT_CRITICAL(&s_mux);
+  doc["count"] = n;
   String out; serializeJson(doc, out); return out;
 }
 

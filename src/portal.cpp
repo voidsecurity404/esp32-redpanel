@@ -12,6 +12,13 @@ static const char* s_page = PORTAL_ROUTER;
 static String      s_clonedSsid;
 static const IPAddress s_ip(192, 168, 4, 1);
 
+// Deferred-start state: the HTTP handler (AsyncTCP task) must not reconfigure the
+// softAP or call delay(); it only records the request, and portalTick() (loop
+// task) performs the actual portalStart().
+static bool    s_pendStart = false;
+static String  s_pendSsid, s_pendTmpl;
+static uint8_t s_pendCh = 0;
+
 static String htmlEscape(const String& s) {
   String o; o.reserve(s.length() + 8);
   for (size_t i = 0; i < s.length(); i++) {
@@ -42,6 +49,14 @@ void portalInit() {
   if (!LittleFS.begin(true)) {         // true = format if mount fails
     Serial.println("[portal] LittleFS mount failed");
   }
+}
+
+// AsyncTCP-safe entry point: validate cheaply and defer the heavy work.
+bool portalRequestStart(const String& ssid, const String& tmpl, uint8_t channel) {
+  if (ssid.length() == 0 || ssid.length() > 32) return false;
+  s_pendSsid = ssid; s_pendTmpl = tmpl; s_pendCh = channel;
+  s_pendStart = true;
+  return true;
 }
 
 bool portalStart(const String& ssid, const String& tmpl, uint8_t channel) {
@@ -78,7 +93,10 @@ void portalStop() {
 }
 
 bool portalRunning()        { return s_on; }
-void portalTick()           { if (s_on) s_dns.processNextRequest(); }
+void portalTick() {
+  if (s_pendStart) { s_pendStart = false; portalStart(s_pendSsid, s_pendTmpl, s_pendCh); }
+  if (s_on) s_dns.processNextRequest();
+}
 const char* portalPageHtml(){ return s_page; }
 const char* portalDoneHtml(){ return PORTAL_DONE; }
 
