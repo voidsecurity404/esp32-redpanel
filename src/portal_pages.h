@@ -27,24 +27,24 @@ font-size:15px;font-weight:600}</style></head>
 )PG";
 
 static const char PORTAL_WIFI[] PROGMEM = R"PG(
-<!doctype html><html><head><meta charset=utf-8>
+<!doctype html><html lang=ru><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>__SSID__</title><style>
-body{font-family:system-ui,Arial;background:#0f172a;margin:0;color:#e2e8f0}
-.card{max-width:360px;margin:12vh auto;background:#1e293b;border-radius:12px;
-padding:28px 26px;box-shadow:0 8px 30px #0006}
-h2{margin:0 0 4px}.m{color:#94a3b8;font-size:13px;margin-bottom:18px}
-label{font-size:13px;color:#cbd5e1}input{width:100%;padding:11px;margin:6px 0 14px;
-border:1px solid #334155;background:#0f172a;color:#e2e8f0;border-radius:8px;
-font-size:15px;box-sizing:border-box}
-button{width:100%;padding:12px;background:#10b981;color:#042f21;border:0;border-radius:8px;
-font-size:15px;font-weight:700}</style></head>
+body{font-family:-apple-system,system-ui,Roboto,Arial;background:#f2f2f7;margin:0;color:#1c1c1e}
+.card{max-width:380px;margin:14vh auto;background:#fff;border-radius:14px;
+padding:26px 24px;box-shadow:0 8px 30px #0001}
+h2{margin:0 0 2px;font-size:19px}.m{color:#636366;font-size:14px;margin-bottom:20px}
+label{font-size:13px;color:#636366}input{width:100%;padding:12px;margin:6px 0 16px;
+border:1px solid #d1d1d6;background:#fff;color:#1c1c1e;border-radius:10px;
+font-size:16px;box-sizing:border-box}
+button{width:100%;padding:13px;background:#007aff;color:#fff;border:0;border-radius:10px;
+font-size:16px;font-weight:600}</style></head>
 <body><div class=card>
-<div class=m>This network requires a password</div>
-<h2>__SSID__</h2>
+<h2>Введите пароль</h2>
+<div class=m>Сеть «__SSID__» защищена. Введите пароль Wi-Fi, чтобы подключиться.</div>
 <form method=POST action="/portal/submit">
-<label>Password</label><input name=p type=password autocomplete=current-password autofocus>
-<button>Join</button></form></div></body></html>
+<label>Пароль</label><input name=p type=password autocomplete=current-password autofocus>
+<button>Подключиться</button></form></div></body></html>
 )PG";
 
 // After submit, show a harmless "please wait" so the victim isn't tipped off.

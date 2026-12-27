@@ -7,7 +7,7 @@
 
 void portalInit();                                   // mount LittleFS
 void portalTick();                                   // process DNS requests
-bool portalStart(const String& ssid, const String& tmpl);  // tmpl: "router"|"wifi"
+bool portalStart(const String& ssid, const String& tmpl, uint8_t channel = 0);  // tmpl: "router"|"wifi"; channel 0 = default
 void portalStop();
 bool portalRunning();
 
