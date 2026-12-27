@@ -24,6 +24,7 @@
 #include "ble_ops.h"
 #include "eviltwin.h"
 #include "pmkid.h"
+#include "wids.h"
 #include "esp_wifi.h"
 #include "esp_wifi_ap_get_sta_list.h"
 
@@ -171,6 +172,47 @@ static String pmkidStatusJson() {
   return o;
 }
 
+// ---- Rogue-AP / Evil-Twin detector (WIDS) ----
+// Runs over the last completed Wi-Fi scan (trigger /api/scan first). Returns the
+// alerts from widsAnalyze() plus the per-alert BSSID list so the operator sees
+// exactly which access points collide on a name.
+static String widsAnalyzeJson() {
+  int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING) return String("{\"status\":\"running\"}");
+  if (n < 0)                  return String("{\"status\":\"idle\"}");
+
+  static WidsAp  aps[48];
+  static WidsAlert al[24];
+  int m = n > 48 ? 48 : n;
+  for (int i = 0; i < m; i++) {
+    String s = WiFi.SSID(i);
+    strncpy(aps[i].ssid, s.c_str(), sizeof(aps[i].ssid) - 1); aps[i].ssid[sizeof(aps[i].ssid)-1]=0;
+    strncpy(aps[i].bssid, WiFi.BSSIDstr(i).c_str(), sizeof(aps[i].bssid) - 1);
+    aps[i].enc = (uint8_t)WiFi.encryptionType(i);   // WIFI_AUTH_OPEN == 0
+    aps[i].rssi = (int8_t)WiFi.RSSI(i);
+    aps[i].ch = (uint8_t)WiFi.channel(i);
+  }
+  int na = widsAnalyze(aps, m, al, 24);
+
+  String o = "{\"status\":\"done\",\"scanned\":" + String(m) + ",\"alerts\":[";
+  for (int a = 0; a < na; a++) {
+    if (a) o += ",";
+    o += "{\"ssid\":\"" + String(al[a].ssid) + "\",\"kind\":\"" + String(al[a].kind) +
+         "\",\"sev\":" + String(al[a].sev) + ",\"count\":" + String(al[a].count) + ",\"bssids\":[";
+    bool first = true;
+    for (int i = 0; i < m; i++) {
+      if (strcmp(aps[i].ssid, al[a].ssid) != 0) continue;
+      if (!first) o += ","; first = false;
+      o += "{\"bssid\":\"" + String(aps[i].bssid) + "\",\"enc\":\"" +
+           encName(WiFi.encryptionType(i)) + "\",\"ch\":" + String(aps[i].ch) +
+           ",\"rssi\":" + String(aps[i].rssi) + "}";
+    }
+    o += "]}";
+  }
+  o += "]}";
+  return o;
+}
+
 static void setupRoutes() {
   // ---- panel ----
   server.on("/panel", HTTP_GET, [](AsyncWebServerRequest* r){ r->send(200,"text/html",INDEX_HTML); });
@@ -291,6 +333,9 @@ static void setupRoutes() {
     r->send(res);
   });
   server.on("/api/pmkid/status", HTTP_GET, [](AsyncWebServerRequest* r){ sendJson(r, pmkidStatusJson()); });
+
+  // ---- defense: rogue-AP / evil-twin detector ----
+  server.on("/api/wids", HTTP_GET, [](AsyncWebServerRequest* r){ sendJson(r, widsAnalyzeJson()); });
 
   // ---- captive-portal catch-all ----
   server.onNotFound([](AsyncWebServerRequest* r){

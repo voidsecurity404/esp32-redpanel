@@ -234,6 +234,20 @@ pwned_01</textarea>
     </div>
   </div>
 
+  <!-- WIDS / DEFENSE -->
+  <div class="tab" id="t-wids">
+    <div class="card">
+      <h3>ЗАЩИТА — детектор двойников</h3>
+      <div class="warn" style="margin:0 0 8px">Ищет <b>злые двойники</b> и подставные точки в эфире.
+        Классический признак — одно <b>имя сети (SSID)</b> вещают несколько <b>BSSID</b>. Самое опасное —
+        <b>открытая</b> точка с именем защищённой сети (так выглядит фейк-портал). Повтор того же имени с той
+        же защитой — обычно легальный <b>mesh</b>, поэтому он помечается как инфо, а не тревога.</div>
+      <div class="row"><button class="act" id="wScan">СКАНИРОВАТЬ ЭФИР</button></div>
+      <div class="status" id="wSt">Нажмите «Сканировать эфир».</div>
+      <div id="wList" style="margin-top:8px"></div>
+    </div>
+  </div>
+
   <!-- LOGS -->
   <div class="tab" id="t-logs">
     <div class="card">
@@ -246,7 +260,7 @@ pwned_01</textarea>
     </div>
   </div>
 
-  <footer>ESP32-S3 Панель разведки · v0.7 · только авторизованное использование</footer>
+  <footer>ESP32-S3 Панель разведки · v0.8 · только авторизованное использование</footer>
 </div>
 
 <script>
@@ -385,6 +399,29 @@ async function logs(){try{const d=await j('/api/portal/creds');
     `<tr><td>${x.user}</td><td>${x.pass}</td><td class="mac">${x.ip}</td></tr>`).join('');}catch(e){}}
 $('#lgRef').onclick=logs;
 $('#lgClr').onclick=async()=>{if(confirm('Очистить перехваченные данные?')){await j('/api/portal/clear');logs();}};
+
+// ---- wids / defense ----
+$('#wScan').onclick=async()=>{
+  $('#wList').innerHTML='';$('#wSt').textContent='сканирование эфира…';
+  try{await j('/api/scan');}catch(e){}
+  const dl=Date.now()+16000;   // the scan briefly drops the softAP; allow the phone to re-join
+  const poll=async()=>{let s=null;try{s=await j('/api/scan/results');}catch(e){}
+    if(s&&s.status==='done')return widsRender();
+    if(Date.now()<dl)setTimeout(poll,800);else $('#wSt').textContent='скан не завершился, повторите';};
+  setTimeout(poll,1000);};
+async function widsRender(){
+  let d=null;try{d=await j('/api/wids');}catch(e){}
+  if(!d||d.status!=='done'){$('#wSt').textContent='нет данных скана';return;}
+  if(!d.alerts.length){$('#wSt').innerHTML='<span class="on-txt">✓ двойников не обнаружено</span> · просканировано '+d.scanned+' точек';$('#wList').innerHTML='';return;}
+  const sv=['ИНФО','ВНИМАНИЕ','ТРЕВОГА'],col=['#6b7280','#d97706','#dc2626'];
+  $('#wSt').textContent='просканировано '+d.scanned+' точек · совпадений: '+d.alerts.length;
+  $('#wList').innerHTML=d.alerts.map(a=>{
+    const rows=a.bssids.map(b=>`<tr><td class="mac">${b.bssid}</td><td>${b.enc}</td><td>${b.ch}</td><td class="${sig(b.rssi)}">${b.rssi}</td></tr>`).join('');
+    const label=a.kind==='open-clone'?'открытый клон защищённой сети':'одно имя на нескольких BSSID (возможно mesh)';
+    return `<div class="card" style="border-left:4px solid ${col[a.sev]};margin-top:8px">`+
+      `<b style="color:${col[a.sev]}">${sv[a.sev]}</b> — <b>${a.ssid}</b><br><small>${label} · ${a.count} точек</small>`+
+      `<table style="margin-top:6px"><thead><tr><th>BSSID</th><th>Защита</th><th>Кан</th><th>RSSI</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  }).join('');}
 
 // pollers
 info();setInterval(info,4000);
