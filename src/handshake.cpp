@@ -33,7 +33,8 @@ void hsFeed(const uint8_t* frame, uint16_t len) {
   uint8_t fc1 = frame[1];
   bool toDS = fc1 & 0x01, fromDS = fc1 & 0x02;
   uint16_t hdr = (subtype & 0x08) ? 26 : 24;          // QoS data has +2
-  if (len < hdr + 8 + 95) return;                     // header + LLC + min EAPOL-Key
+  // need the full EAPOL-Key up to and including the 16-byte MIC at offset 81
+  if (len < hdr + 8 + 97) return;                     // header + LLC + EAPOL thru MIC
 
   const uint8_t* llc = frame + hdr;
   static const uint8_t EAPOL_LLC[8] = {0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00, 0x88, 0x8E};

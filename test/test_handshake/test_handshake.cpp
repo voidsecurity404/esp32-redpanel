@@ -19,6 +19,15 @@ void test_non_eapol_ignored() {
   TEST_ASSERT_FALSE(hsHave());
 }
 
+void test_truncated_m2_not_captured() {
+  // An M2 truncated before its full MIC field must be rejected (no over-read,
+  // no bogus capture). M2_LEN-3 leaves the EAPOL body one byte short of the MIC.
+  hsReset();
+  hsFeed(M1_FRAME, M1_LEN);
+  hsFeed(M2_FRAME, M2_LEN - 3);
+  TEST_ASSERT_FALSE(hsHave());
+}
+
 void test_pcap_has_header() {
   hsReset();
   hsFeed(M1_FRAME, M1_LEN);
@@ -35,6 +44,7 @@ void setup() {
   UNITY_BEGIN();
   RUN_TEST(test_capture_from_m1_m2);
   RUN_TEST(test_non_eapol_ignored);
+  RUN_TEST(test_truncated_m2_not_captured);
   RUN_TEST(test_pcap_has_header);
   UNITY_END();
 }
