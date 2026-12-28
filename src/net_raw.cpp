@@ -1,5 +1,6 @@
 #include "net_raw.h"
 #include "config.h"
+#include "apclients.h"
 #include <WiFi.h>
 #include <ArduinoJson.h>
 #include "esp_wifi.h"
@@ -158,6 +159,27 @@ static uint32_t c_mgmt, c_data, c_ctrl, c_beacon, c_probe, c_deauth;
 static char s_probeSsids[20][PROBE_SSID_W]; static int s_probeN = 0;
 static char s_clients[30][CLIENT_MAC_W];    static int s_clientN = 0;
 
+// ---- per-BSSID client table (recon radar deep scan) ----
+#define AP_CAP   32          // max distinct APs tracked in one sweep
+#define STA_CAP  16          // max distinct clients counted per AP
+static bool    s_apTrack = false;
+static uint8_t s_apBssid[AP_CAP][6];
+static uint8_t s_apSta[AP_CAP][STA_CAP][6];
+static uint8_t s_apStaN[AP_CAP];
+static int     s_apN = 0;
+
+// Record a (bssid, sta) pair. Fixed arrays only — safe inside the RX spinlock.
+static void apRecord(const uint8_t* bssid, const uint8_t* sta) {
+  int ai = -1;
+  for (int i = 0; i < s_apN; i++) if (memcmp(s_apBssid[i], bssid, 6) == 0) { ai = i; break; }
+  if (ai < 0) {
+    if (s_apN >= AP_CAP) return;
+    ai = s_apN++; memcpy(s_apBssid[ai], bssid, 6); s_apStaN[ai] = 0;
+  }
+  for (int k = 0; k < s_apStaN[ai]; k++) if (memcmp(s_apSta[ai][k], sta, 6) == 0) return;
+  if (s_apStaN[ai] < STA_CAP) { memcpy(s_apSta[ai][s_apStaN[ai]], sta, 6); s_apStaN[ai]++; }
+}
+
 static void addUnique(char* arr, int stride, int& n, int cap, const char* v) {
   for (int i = 0; i < n; i++) if (strcmp(arr + i * stride, v) == 0) return;
   if (n < cap) { strncpy(arr + n * stride, v, stride - 1); arr[n * stride + stride - 1] = 0; n++; }
@@ -193,7 +215,13 @@ static void snifferCb(void* buf, wifi_promiscuous_pkt_type_t type) {
       }
     }
     else if (fsub == 12 || fsub == 10) c_deauth++;   // deauth/disassoc
-  } else if (ftype == 2) c_data++;
+  } else if (ftype == 2) {
+    c_data++;
+    if (s_apTrack) {                            // recon radar: tally clients per BSSID
+      uint8_t bs[6], st[6];
+      if (apStaFromFrame(d, L, bs, st)) apRecord(bs, st);
+    }
+  }
   else c_ctrl++;
   portEXIT_CRITICAL(&s_mux);
 }
@@ -202,6 +230,7 @@ void snifferStart(uint8_t channel, uint32_t secs) {
   portENTER_CRITICAL(&s_mux);
   c_mgmt = c_data = c_ctrl = c_beacon = c_probe = c_deauth = 0;
   s_probeN = 0; s_clientN = 0;
+  s_apTrack = false; s_apN = 0;                 // plain sniffer: no per-BSSID tally
   portEXIT_CRITICAL(&s_mux);
   s_sniffChan = channel;
   esp_wifi_set_promiscuous(true);
@@ -213,10 +242,43 @@ void snifferStart(uint8_t channel, uint32_t secs) {
 }
 void snifferStop() {
   s_sniffOn = false;
+  s_apTrack = false;
   esp_wifi_set_promiscuous(false);
   esp_wifi_set_channel(AP_CHANNEL, WIFI_SECOND_CHAN_NONE);
 }
 bool snifferRunning() { return s_sniffOn; }
+
+// ---- Recon radar: per-BSSID client count ----
+void apClientsStart(uint32_t secs) {
+  snifferStart(0, secs);        // hop channels 1..13 (resets table + clears flag)
+  portENTER_CRITICAL(&s_mux);
+  s_apN = 0;
+  s_apTrack = true;             // now record per-BSSID stations from data frames
+  portEXIT_CRITICAL(&s_mux);
+}
+
+String apClientsJson() {
+  static uint8_t bssid[AP_CAP][6]; static uint8_t staN[AP_CAP]; int apN;
+  portENTER_CRITICAL(&s_mux);
+  apN = s_apN;
+  memcpy(bssid, s_apBssid, sizeof(bssid));
+  memcpy(staN, s_apStaN, sizeof(staN));
+  portEXIT_CRITICAL(&s_mux);
+
+  JsonDocument doc;
+  doc["done"] = !s_sniffOn;      // sweep finished when the sniffer has stopped
+  doc["running"] = s_sniffOn;
+  JsonArray aps = doc["aps"].to<JsonArray>();
+  for (int i = 0; i < apN; i++) {
+    char mac[18];
+    snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
+             bssid[i][0], bssid[i][1], bssid[i][2], bssid[i][3], bssid[i][4], bssid[i][5]);
+    JsonObject o = aps.add<JsonObject>();
+    o["bssid"] = mac;
+    o["count"] = staN[i];
+  }
+  String out; serializeJson(doc, out); return out;
+}
 
 String snifferStatsJson() {
   // Snapshot the shared state under the spinlock into locals (no heap work here),

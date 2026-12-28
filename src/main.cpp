@@ -225,12 +225,30 @@ static String widsAnalyzeJson() {
   return o;
 }
 
+// Serve the panel by streaming it from flash in chunks. A single
+// r->send(200,"text/html",INDEX_HTML) tries to copy the whole ~35KB page into
+// one contiguous heap String; once the page grew (radar UI) that allocation
+// started failing under Wi-Fi/AsyncTCP heap fragmentation and the server sent an
+// empty body (Content-Length: 0). beginChunkedResponse pulls ~1.4KB slices
+// straight from PROGMEM, so no large allocation is needed.
+static void sendIndex(AsyncWebServerRequest* r) {
+  static const size_t len = strlen_P(INDEX_HTML);
+  AsyncWebServerResponse* res = r->beginChunkedResponse("text/html",
+    [](uint8_t* buf, size_t maxLen, size_t index) -> size_t {
+      size_t remaining = len - index;
+      size_t n = remaining < maxLen ? remaining : maxLen;
+      memcpy_P(buf, INDEX_HTML + index, n);
+      return n;
+    });
+  r->send(res);
+}
+
 static void setupRoutes() {
   // ---- panel ----
-  server.on("/panel", HTTP_GET, [](AsyncWebServerRequest* r){ r->send(200,"text/html",INDEX_HTML); });
+  server.on("/panel", HTTP_GET, [](AsyncWebServerRequest* r){ sendIndex(r); });
   server.on("/", HTTP_GET, [](AsyncWebServerRequest* r){
     if (portalRunning()) r->send(200, "text/html", portalPageRendered());
-    else                 r->send(200, "text/html", INDEX_HTML);
+    else                 sendIndex(r);
   });
 
   // ---- recon ----
@@ -267,6 +285,14 @@ static void setupRoutes() {
   });
   server.on("/api/sniffer/stop", HTTP_GET, [](AsyncWebServerRequest* r){ snifferStop(); ok(r); });
   server.on("/api/sniffer/stats", HTTP_GET, [](AsyncWebServerRequest* r){ sendJson(r, snifferStatsJson()); });
+
+  // ---- recon radar: per-BSSID client count (deep scan) ----
+  server.on("/api/recon/clients/start", HTTP_GET, [](AsyncWebServerRequest* r){
+    // shares the promiscuous radio with sniffer/evil-twin/PMKID — stop them first
+    etStop(); pmkidStop();
+    apClientsStart(qp(r,"secs","12").toInt()); ok(r);
+  });
+  server.on("/api/recon/clients", HTTP_GET, [](AsyncWebServerRequest* r){ sendJson(r, apClientsJson()); });
   server.on("/api/attack/status", HTTP_GET, [](AsyncWebServerRequest* r){
     JsonDocument d;
     d["beacon"]=beaconRunning(); d["beaconN"]=beaconCount();

@@ -9,7 +9,7 @@
 
 // ---- Firmware ----
 #define FW_NAME    "ESP32-S3 Recon Panel"
-#define FW_VERSION "0.8.1"
+#define FW_VERSION "0.9.0"
 
 // ---- LittleFS paths ----
 #define CREDS_FILE "/creds.log"

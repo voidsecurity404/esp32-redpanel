@@ -109,6 +109,42 @@ const char INDEX_HTML[] PROGMEM = R"HTMLPAGE(
     th,td{padding:8px 5px}
     .use{padding:6px 11px}
   }
+  /* ---- recon radar ---- */
+  .stage{position:relative;width:100%;aspect-ratio:1/1;border-radius:12px;overflow:hidden;
+    background:radial-gradient(circle at 50% 50%,#0c141c 0%,#070a0f 70%,#05070a 100%);
+    border:1px solid var(--line);box-shadow:0 0 36px #000 inset}
+  .stage canvas{position:absolute;inset:0;width:100%;height:100%}
+  .stage .crt{position:absolute;inset:0;pointer-events:none;mix-blend-mode:overlay;opacity:.45;
+    background:repeating-linear-gradient(0deg,rgba(0,0,0,0) 0,rgba(0,0,0,0) 2px,rgba(0,0,0,.35) 3px);
+    animation:roll 7s linear infinite}
+  @keyframes roll{to{background-position:0 300px}}
+  .stage .glow{position:absolute;inset:0;pointer-events:none;border-radius:12px;
+    box-shadow:0 0 80px #06281e inset}
+  .stage .hud{position:absolute;top:7px;left:9px;right:9px;display:flex;justify-content:space-between;
+    font-size:10px;letter-spacing:1px;color:var(--accent);text-shadow:0 0 6px #06281e;pointer-events:none}
+  .stage .hud .r{color:var(--muted)} .stage .hud b{color:#fff}
+  .rcts{display:flex;gap:8px;margin:10px 0}
+  .rcts .ct{flex:1;background:#0a0e14;border:1px solid var(--line);border-radius:8px;padding:7px 8px;text-align:center}
+  .rcts .ct .k{color:var(--muted);font-size:9px;letter-spacing:1px}
+  .rcts .ct .v{font-size:18px;color:var(--accent);margin-top:2px;font-weight:700}
+  .rcts .ct.open .v{color:var(--danger)} .rcts .ct.cli .v{color:var(--blue)}
+  .lgd{display:flex;gap:12px;justify-content:center;margin:9px 0 2px;font-size:10px;color:var(--muted)}
+  .lgd i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:middle}
+  .rsel{margin-top:10px;background:#0a0e14;border:1px solid #0d5a42;border-radius:8px;padding:10px 11px;display:none}
+  .rsel.on{display:block}
+  .rsel h4{margin:0 0 6px;font-size:12px;letter-spacing:1px;color:var(--accent)}
+  .rgrid{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:11px}
+  .rgrid .k{color:var(--muted)}
+  .term{background:#070b10;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:10px;
+    height:104px;overflow:hidden;font-size:11px;line-height:1.5}
+  .term .ln{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .term .t{color:var(--muted)} .term .ok{color:var(--accent)}
+  .term .op{color:var(--danger)} .term .wk{color:var(--warn)}
+  .cli-n{color:var(--blue);font-weight:700}
+  details.card summary{cursor:pointer;font-size:13px;letter-spacing:.5px;color:var(--txt);list-style:none}
+  details.card summary::-webkit-details-marker{display:none}
+  details.card summary::before{content:'▸ ';color:var(--muted)}
+  details.card[open] summary::before{content:'▾ '}
 </style>
 </head>
 <body>
@@ -144,16 +180,37 @@ const char INDEX_HTML[] PROGMEM = R"HTMLPAGE(
   <div class="tab on" id="t-recon">
     <div class="card"><h3>УСТРОЙСТВО</h3><div class="grid" id="stats"></div></div>
     <div class="card">
-      <h3>СКАНЕР WI-FI</h3>
+      <h3>РАДАР · РАЗВЕДКА ЭФИРА</h3>
+      <div class="stage">
+        <canvas id="radar"></canvas>
+        <div class="glow"></div><div class="crt"></div>
+        <div class="hud"><div>РЕЖИМ: <b id="rMode">ПРОСТОЙ</b></div>
+          <div class="r">СВ: <b id="rDeg">0°</b></div></div>
+      </div>
+      <div class="rcts">
+        <div class="ct"><div class="k">КОНТАКТЫ</div><div class="v" id="rCount">0</div></div>
+        <div class="ct open"><div class="k">ОТКРЫТЫЕ</div><div class="v" id="rOpen">0</div></div>
+        <div class="ct cli"><div class="k">КЛИЕНТЫ</div><div class="v" id="rCli">—</div></div>
+      </div>
       <div class="row">
         <button class="act" id="scan">СКАН</button>
         <button class="act sec" id="auto">АВТО: ВЫКЛ</button>
       </div>
       <div class="status" id="scSt">простой</div>
-      <input class="filter" id="scFilter" placeholder="фильтр по имени / MAC…" style="margin-top:8px" hidden>
-      <table><thead><tr><th>SSID</th><th>КАН</th><th>ШИФР</th><th>СИГНАЛ</th><th></th></tr></thead>
-      <tbody id="scRows"></tbody></table>
+      <div class="lgd"><span><i style="background:var(--danger)"></i>OPEN</span>
+        <span><i style="background:var(--warn)"></i>WEP</span>
+        <span><i style="background:var(--accent)"></i>WPA2/3</span>
+        <span><i style="background:var(--blue)"></i>клиент</span></div>
+      <div class="rsel" id="rSel"><h4 id="rSelName">— ЦЕЛЬ —</h4>
+        <div class="rgrid" id="rSelGrid"></div>
+        <button class="act" id="rSelTarget" style="margin-top:8px">НАЗНАЧИТЬ ЦЕЛЬЮ</button></div>
+      <div class="term" id="rTerm"></div>
     </div>
+    <details class="card"><summary>СПИСОК СЕТЕЙ</summary>
+      <input class="filter" id="scFilter" placeholder="фильтр по имени / MAC…" style="margin-top:8px" hidden>
+      <table><thead><tr><th>SSID</th><th>КАН</th><th>ШИФР</th><th>СИГНАЛ</th><th>КЛ</th><th></th></tr></thead>
+      <tbody id="scRows"></tbody></table>
+    </details>
   </div>
 
   <!-- ATTACK -->
@@ -233,6 +290,12 @@ pwned_01</textarea>
       <div class="status" id="twEvSt"></div>
       <table><thead><tr><th>Время</th><th>MAC устройства</th><th>Пароль</th><th>Результат</th></tr></thead>
       <tbody id="twRows"></tbody></table>
+    </div>
+    <div class="card">
+      <h3>ЖИВОЙ ЛОГ · ПАКЕТЫ И СОБЫТИЯ</h3>
+      <div class="status" id="twTermHint" style="margin:0 0 8px">отправка deauth-кадров, захват рукопожатия,
+        подключение жертв и смена фазы — в реальном времени</div>
+      <div class="term" id="twTerm" style="height:170px"></div>
     </div>
   </div>
 
@@ -325,12 +388,13 @@ pwned_01</textarea>
     </div>
   </div>
 
-  <footer>ESP32-S3 Панель разведки · v0.8.1 · только авторизованное использование</footer>
+  <footer>ESP32-S3 Панель разведки · v0.9.0 · только авторизованное использование</footer>
 </div>
 <div class="toasts" id="toasts"></div>
 
 <script>
 const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const qs=o=>Object.entries(o).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&');
 let lastScan=[];
@@ -435,20 +499,63 @@ async function info(){try{const d=await j('/api/info',{silent:true});
 
 // ---- recon scan -------------------------------------------------------------
 const sig=r=>r>-60?'s-hi':r>-75?'s-mid':'s-lo';
-let scanning=false,autoT=null;
+let scanning=false,autoLoop=false;
 function saveScan(){ try{localStorage.setItem('rp_scan',JSON.stringify(lastScan));}catch(e){} }
-async function scan(){if(scanning)return;scanning=true;
-  $('#scSt').textContent='сканирование… (панель может ненадолго пропасть)';
-  try{await j('/api/scan');}catch(e){}
-  const deadline=Date.now()+15000;
-  const poll=async()=>{
-    let d=null; try{d=await j('/api/scan/results',{silent:true});}catch(e){}
-    if(d&&d.status==='done'){lastScan=d.networks||[];saveScan();renderScan();
-      $('#scSt').textContent='сетей: '+d.count+' · '+new Date().toLocaleTimeString();
-      scanning=false;return;}
-    if(Date.now()<deadline)setTimeout(poll,700);
-    else{$('#scSt').textContent='таймаут скана — повторите';toast('Таймаут скана','warn');scanning=false;}};
-  setTimeout(poll,800);}
+
+// Poll /api/scan/results until the AP scan finishes. Resolves true on success.
+function pollScanResults(timeoutMs){
+  return new Promise(res=>{
+    const dl=Date.now()+timeoutMs;
+    const poll=async()=>{
+      let d=null; try{d=await j('/api/scan/results',{silent:true});}catch(e){}
+      if(d&&d.status==='done'){lastScan=d.networks||[];saveScan();renderScan();res(true);return;}
+      if(Date.now()<dl)setTimeout(poll,700); else res(false);
+    };
+    setTimeout(poll,800);
+  });
+}
+// Poll /api/recon/clients until the channel-hopping client sweep is done.
+function pollClients(timeoutMs){
+  return new Promise(res=>{
+    const dl=Date.now()+timeoutMs;
+    const poll=async()=>{
+      let d=null; try{d=await j('/api/recon/clients',{silent:true});}catch(e){}
+      if(d&&d.done){res(d);return;}
+      if(Date.now()<dl)setTimeout(poll,1000); else res(null);
+    };
+    setTimeout(poll,1500);
+  });
+}
+
+// One full recon pass: fast AP scan (blips appear at once), then an automatic
+// client-count sweep (hops channels, so the panel briefly drops — same radio).
+// Fully awaitable, so the СКАН button stays locked until everything is done and
+// re-enables only then (no half-finished / frozen feeling).
+async function scan(){
+  if(scanning)return;scanning=true;
+  try{
+    $('#rMode').textContent='СКАН';
+    $('#scSt').textContent='сканирование… (панель может ненадолго пропасть)';
+    rterm('ok','[*] СКАН запущен');
+    try{await j('/api/scan');}catch(e){}
+    const ok=await pollScanResults(15000);
+    if(!ok){$('#scSt').textContent='таймаут скана — повторите';toast('Таймаут скана','warn');return;}
+    rterm('ok','[=] Сетей: '+lastScan.length);
+    // automatic client count
+    $('#rMode').textContent='ГЛУБОКИЙ';
+    $('#scSt').textContent='считаю клиентов… (панель может пропасть)';
+    rterm('wk','[*] Считаю клиентов по каналам…');
+    try{await j('/api/recon/clients/start?secs=10',{silent:true});}catch(e){}
+    const cl=await pollClients(30000);
+    if(cl){clientMap={};(cl.aps||[]).forEach(a=>{clientMap[a.bssid]=a.count;});
+      const tot=(cl.aps||[]).reduce((s,a)=>s+a.count,0);
+      rterm('ok','[=] Клиентов: '+tot+' на '+(cl.aps||[]).length+' точках');
+      renderScan();}   // re-render table + radar + counters with client data
+    else rterm('op','[!] Клиенты: таймаут (панель была недоступна)');
+    $('#scSt').textContent='сетей: '+lastScan.length+' · клиентов: '+
+      Object.values(clientMap).reduce((s,v)=>s+v,0)+' · '+new Date().toLocaleTimeString();
+  } finally { $('#rMode').textContent='ПРОСТОЙ'; scanning=false; }
+}
 function renderScan(){
   const flt=($('#scFilter').value||'').toLowerCase();
   const n=[...lastScan].sort((a,b)=>b.rssi-a.rssi);
@@ -456,8 +563,11 @@ function renderScan(){
   $('#scFilter').hidden = n.length<=4;
   const vis=n.filter(x=>!flt||((x.ssid||'').toLowerCase().includes(flt)||(x.bssid||'').toLowerCase().includes(flt)));
   $('#scRows').innerHTML=vis.map(x=>{const i=n.indexOf(x);
-    return `<tr><td>${x.ssid||'<i>(скрытая)</i>'}<div class="mac">${x.bssid}</div></td>
-    <td>${x.ch}</td><td>${x.enc}</td><td class="${sig(x.rssi)}">${x.rssi}</td>
+    const c=(x.bssid in clientMap)?clientMap[x.bssid]:null;
+    const cl=c==null?'<span class="mac">—</span>':('<span class="cli-n">'+c+'</span>');
+    return `<tr><td>${x.ssid?esc(x.ssid):'<i>(скрытая)</i>'}<div class="mac">${esc(x.bssid)}</div></td>
+    <td>${x.ch}</td><td>${esc(x.enc)}</td><td class="${sig(x.rssi)}">${x.rssi}</td>
+    <td>${cl}</td>
     <td><button class="use" data-i="${i}">ЦЕЛЬ</button></td></tr>`;}).join('');
   const opts='<option value="">— выберите точку —</option>'+
     n.map((x,i)=>`<option value="${i}">${(x.ssid||x.bssid)} (кан${x.ch})</option>`).join('');
@@ -465,6 +575,7 @@ function renderScan(){
   // keep the persisted target selected in the dropdowns if it is in this scan
   if(target){ const idx=n.findIndex(x=>x.bssid===target.bssid);
     if(idx>=0){ $('#dPick').value=idx; $('#twPick').value=idx; $('#pmPick').value=idx; } }
+  renderRadar(n);
 }
 $('#scRows').addEventListener('click',e=>{
   const b=e.target.closest('.use'); if(!b)return;
@@ -472,12 +583,114 @@ $('#scRows').addEventListener('click',e=>{
 });
 $('#scFilter').oninput=renderScan;
 $('#scan').onclick=()=>busy($('#scan'),scan);
-$('#auto').onclick=e=>{if(autoT){clearInterval(autoT);autoT=null;e.target.textContent='АВТО: ВЫКЛ';}
-  else{e.target.textContent='АВТО: ВКЛ';scan();autoT=setInterval(scan,5000);}};
+// АВТО-СКАН: 2-state toggle. When ON it re-runs a full scan (APs + clients) after
+// each pass completes, with a short gap, and stops cleanly when toggled off.
+$('#auto').onclick=async e=>{
+  if(autoLoop){ autoLoop=false; e.target.textContent='АВТО: ВЫКЛ'; return; }
+  autoLoop=true; e.target.textContent='АВТО: ВКЛ';
+  while(autoLoop){ await scan(); if(!autoLoop)break; await sleep(4000); }
+};
 const pickFrom=i=>{const x=window._pn&&window._pn[i]; if(x)setTarget(x);};
 $('#dPick').onchange=e=>pickFrom(e.target.value);
 $('#twPick').onchange=e=>pickFrom(e.target.value);
 $('#pmPick').onchange=e=>pickFrom(e.target.value);
+
+// ---- recon radar ------------------------------------------------------------
+// Blip placement: radius = signal (RSSI), angle = STABLE hash of BSSID.
+// NOTE: a single antenna cannot direction-find; the angle is a stable decorative
+// placement (same AP always lands in the same spot), not a physical bearing.
+const ENCCOL=e=>/OPEN|ОТКР/i.test(e)?'#ff5d6c':/WEP/i.test(e)?'#f5c451':'#2ee6a6';
+const encIsOpen=e=>/OPEN|ОТКР/i.test(e);
+function hashAngle(b){let h=2166136261;b=b||'';for(let i=0;i<b.length;i++){h^=b.charCodeAt(i);h=Math.imul(h,16777619);}
+  return ((h>>>0)%3600)/3600*Math.PI*2;}
+function rssiR(r){let t=(-30-r)/65;return Math.max(.08,Math.min(1,t));}  // -30..-95 -> center..edge
+let radarBlips=[],radarSel=null,clientMap={},sweepA=0,rafPrev=0;
+const rcv=$('#radar'),rcx=rcv?rcv.getContext('2d'):null;
+let RW=0,RH=0,RCX=0,RCY=0,RR=0,RDPR=Math.min(2,window.devicePixelRatio||1);
+function rResize(){if(!rcv)return;const b=rcv.getBoundingClientRect();if(!b.width)return;
+  RW=rcv.width=b.width*RDPR;RH=rcv.height=b.height*RDPR;RCX=RW/2;RCY=RH/2;RR=Math.min(RW,RH)/2-6*RDPR;}
+if(rcv){new ResizeObserver(rResize).observe(rcv);rResize();}
+function rterm(cls,txt){const t=$('#rTerm');if(!t)return;const d=document.createElement('div');d.className='ln';
+  const now=new Date().toLocaleTimeString('ru-RU',{hour12:false});
+  d.innerHTML='<span class="t">'+now+'</span> <span class="'+cls+'">'+esc(txt)+'</span>';
+  t.prepend(d);while(t.children.length>7)t.removeChild(t.lastChild);}
+function renderRadar(list){
+  const n=list||window._pn||[];
+  radarBlips=n.map(x=>({ssid:x.ssid||'(скрытая)',bssid:x.bssid,rssi:x.rssi,ch:x.ch,enc:x.enc,
+    ang:hashAngle(x.bssid),rr:rssiR(x.rssi),clients:(x.bssid in clientMap)?clientMap[x.bssid]:null,
+    ping:1,ref:x}));
+  $('#rCount').textContent=radarBlips.length;
+  $('#rOpen').textContent=radarBlips.filter(b=>encIsOpen(b.enc)).length;
+  const anyCli=radarBlips.some(b=>b.clients!=null);
+  $('#rCli').textContent=anyCli?radarBlips.reduce((s,b)=>s+(b.clients||0),0):'—';
+  if(radarSel){const nb=radarBlips.find(b=>b.bssid===radarSel.bssid);radarSel=nb||null;
+    if(!radarSel)$('#rSel').classList.remove('on');}
+}
+function rdraw(ts){
+  if(!rcx){return;}
+  if(!RR)rResize();
+  const dt=Math.min(50,ts-rafPrev);rafPrev=ts;
+  const active=document.getElementById('t-recon').classList.contains('on');
+  if(active&&RR){
+    sweepA=(sweepA+dt*0.0016)%(Math.PI*2);
+    const dg=$('#rDeg');if(dg)dg.textContent=Math.round(sweepA*180/Math.PI)+'°';
+    rcx.clearRect(0,0,RW,RH);
+    rcx.lineWidth=1*RDPR;rcx.font=(9*RDPR)+'px ui-monospace';
+    const rings=[[.25,'-40'],[.5,'-60'],[.75,'-80'],[1,'-95']];
+    for(const g of rings){rcx.beginPath();rcx.strokeStyle='rgba(46,230,166,.13)';
+      rcx.arc(RCX,RCY,RR*g[0],0,Math.PI*2);rcx.stroke();
+      rcx.fillStyle='rgba(107,122,144,.55)';rcx.fillText(g[1],RCX+3*RDPR,RCY-RR*g[0]+11*RDPR);}
+    rcx.strokeStyle='rgba(46,230,166,.10)';rcx.beginPath();
+    rcx.moveTo(RCX-RR,RCY);rcx.lineTo(RCX+RR,RCY);rcx.moveTo(RCX,RCY-RR);rcx.lineTo(RCX,RCY+RR);rcx.stroke();
+    rcx.save();rcx.translate(RCX,RCY);
+    for(let i=0;i<26;i++){const a=sweepA-i*0.028,al=(1-i/26)*0.26;
+      rcx.beginPath();rcx.moveTo(0,0);rcx.arc(0,0,RR,a-0.03,a+0.001);rcx.closePath();
+      rcx.fillStyle='rgba(46,230,166,'+al+')';rcx.fill();}
+    rcx.beginPath();rcx.moveTo(0,0);rcx.lineTo(Math.cos(sweepA)*RR,Math.sin(sweepA)*RR);
+    rcx.strokeStyle='rgba(46,230,166,.85)';rcx.lineWidth=1.5*RDPR;rcx.stroke();rcx.restore();
+    for(const b of radarBlips){
+      const bx=RCX+Math.cos(b.ang)*RR*b.rr,by=RCY+Math.sin(b.ang)*RR*b.rr;
+      let da=((sweepA-b.ang)%(Math.PI*2)+Math.PI*2)%(Math.PI*2);if(da<0.22)b.ping=1;
+      b.ping=Math.max(0,b.ping-0.012);const col=ENCCOL(b.enc);
+      const base=4*RDPR+(b.rr<.5?2*RDPR:0)+(-b.rssi<60?1.5*RDPR:0);
+      if(b.ping>0.02){rcx.beginPath();rcx.globalAlpha=b.ping;rcx.strokeStyle=col;rcx.lineWidth=1.3*RDPR;
+        rcx.arc(bx,by,base+(1-b.ping)*15*RDPR,0,Math.PI*2);rcx.stroke();rcx.globalAlpha=1;}
+      if(b.clients){for(let k=0;k<Math.min(b.clients,12);k++){
+        const ca=b.ang+(k/Math.max(1,Math.min(b.clients,12)))*Math.PI*2+ts*0.0004,cr=base+9*RDPR;
+        rcx.beginPath();rcx.fillStyle='rgba(59,130,246,.9)';
+        rcx.arc(bx+Math.cos(ca)*cr,by+Math.sin(ca)*cr,1.6*RDPR,0,Math.PI*2);rcx.fill();}}
+      rcx.beginPath();rcx.fillStyle=col;rcx.shadowColor=col;rcx.shadowBlur=(10+b.ping*18)*RDPR;
+      rcx.arc(bx,by,base,0,Math.PI*2);rcx.fill();rcx.shadowBlur=0;
+      if(radarSel&&radarSel.bssid===b.bssid){rcx.strokeStyle='#fff';rcx.lineWidth=1.2*RDPR;
+        const s=base+6*RDPR;rcx.strokeRect(bx-s,by-s,s*2,s*2);}
+      rcx.fillStyle='rgba(214,225,240,.92)';rcx.font=(9.5*RDPR)+'px ui-monospace';
+      rcx.fillText(b.ssid.slice(0,16),bx+base+4*RDPR,by+3*RDPR);
+      if(b.clients){rcx.fillStyle='rgba(59,130,246,.95)';
+        rcx.fillText(b.clients+' кл.',bx+base+4*RDPR,by+14*RDPR);}
+    }
+    rcx.beginPath();rcx.fillStyle='#fff';rcx.shadowColor='#2ee6a6';rcx.shadowBlur=12*RDPR;
+    rcx.arc(RCX,RCY,3*RDPR,0,Math.PI*2);rcx.fill();rcx.shadowBlur=0;
+  }
+  requestAnimationFrame(rdraw);
+}
+requestAnimationFrame(rdraw);
+if(rcv)rcv.addEventListener('click',e=>{
+  const b=rcv.getBoundingClientRect();const mx=(e.clientX-b.left)*RDPR,my=(e.clientY-b.top)*RDPR;
+  let best=null,bd=1e9;
+  for(const bl of radarBlips){const bx=RCX+Math.cos(bl.ang)*RR*bl.rr,by=RCY+Math.sin(bl.ang)*RR*bl.rr;
+    const d=Math.hypot(mx-bx,my-by);if(d<bd&&d<22*RDPR){bd=d;best=bl;}}
+  if(best){radarSel=best;rshowSel(best);rterm('ok','[>] ЦЕЛЬ: '+best.ssid+' ('+best.bssid+')');}
+});
+function rshowSel(b){
+  $('#rSel').classList.add('on');$('#rSelName').textContent='▣ '+b.ssid;
+  $('#rSelGrid').innerHTML='<span class="k">BSSID</span><span>'+esc(b.bssid)+'</span>'+
+    '<span class="k">Сигнал</span><span>'+b.rssi+' dBm</span>'+
+    '<span class="k">Канал</span><span>'+b.ch+'</span>'+
+    '<span class="k">Защита</span><span style="color:'+ENCCOL(b.enc)+'">'+esc(b.enc)+'</span>'+
+    '<span class="k">Клиенты</span><span style="color:#3b82f6">'+(b.clients==null?'? (глуб. скан)':b.clients)+'</span>';
+}
+$('#rSelTarget').onclick=()=>{if(radarSel&&radarSel.ref){setTarget(radarSel.ref);
+  toast('Цель назначена: '+(radarSel.ssid));}};
 
 // ---- attack -----------------------------------------------------------------
 let deauthEnd=0;
@@ -529,6 +742,40 @@ function renderTw(d){
   $('#twStats').innerHTML=[['Фаза',PH[d.phase]||d.phase],['Жертв',d.victims],['Канал',d.ch],['Рукопожатие',d.handshake?'✓ есть':'—']]
     .map(([k,v])=>`<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
 }
+
+// ---- twin live packet/event log ---------------------------------------------
+// Shows real activity, not a raw per-frame dump (streaming every 802.11 frame
+// would flood the link): deauth frames as they are sent (real deauthSent delta),
+// handshake capture, victim joins and phase changes. Polled fast while the
+// ДВОЙНИК tab is open so deauth output reads like a live packet stream.
+function twlog(cls,txt){const t=$('#twTerm');if(!t)return;const d=document.createElement('div');d.className='ln';
+  const now=new Date().toLocaleTimeString('ru-RU',{hour12:false});
+  d.innerHTML='<span class="t">'+now+'</span> <span class="'+cls+'">'+esc(txt)+'</span>';
+  t.prepend(d);while(t.children.length>60)t.removeChild(t.lastChild);}
+let twPrev={phase:null,deauth:0,hs:false,victims:0,run:false};
+function twPulseLog(a,et){
+  if(!et)return;
+  const run=!!et.running;
+  if(run&&!twPrev.run) twlog('ok','[*] EVIL TWIN запущен → цель '+(et.ssid||'?')+' '+(et.bssid||'')+' · ch'+et.ch);
+  if(!run&&twPrev.run) twlog('wk','[=] EVIL TWIN остановлен');
+  if(run&&et.phase!==twPrev.phase) twlog('ok','[>] ФАЗА → '+(PH[et.phase]||et.phase));
+  if(run&&twPrev.run&&a&&a.deauth){
+    const d=(a.deauthSent||0)-twPrev.deauth;
+    if(d>0) twlog('op','→ DEAUTH ×'+d+' кадров → '+(et.bssid||'цель')+'  (всего '+a.deauthSent+')');
+  }
+  if(et.handshake&&!twPrev.hs) twlog('ok','✓ EAPOL рукопожатие захвачено (M1+M2) — проверяемо/взламываемо');
+  if((et.victims||0)>twPrev.victims) twlog('wk','• жертва подключилась к клону (всего '+et.victims+')');
+  twPrev={phase:et.phase,deauth:(a&&a.deauthSent!=null)?a.deauthSent:twPrev.deauth,
+          hs:!!et.handshake,victims:et.victims||0,run};
+}
+async function twPulse(){
+  if(currentTab()!=='twin')return;              // only poll while the operator watches
+  let a=null,et=null;
+  try{a=await j('/api/attack/status',{silent:true});}catch(e){}
+  try{et=await j('/api/eviltwin/status',{silent:true});}catch(e){}
+  twPulseLog(a,et);
+}
+setInterval(twPulse,800);
 async function twEvidence(){try{const d=await j('/api/eviltwin/evidence',{silent:true});
   $('#twEvSt').textContent='перехвачено паролей: '+d.count+(d.handshake?' · рукопожатие захвачено (можно проверить)':' · рукопожатие ещё не захвачено');
   const pr=r=>r==='correct'?'<span class="s-hi">✓ ВЕРНО</span>':r==='wrong'?'<span class="s-lo">✗ неверно</span>':r==='captured'?'<span class="s-mid">ожидает проверки</span>':'<span class="s-mid">? не проверено</span>';

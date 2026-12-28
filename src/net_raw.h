@@ -30,3 +30,11 @@ void snifferStart(uint8_t channel, uint32_t secs);   // channel 0 = hop 1..13
 void snifferStop();
 bool snifferRunning();
 String snifferStatsJson();      // frame counts + probe-request SSIDs + clients
+
+// ---- Recon radar: per-BSSID client count ----
+// Deep scan: hops channels 1..13 sniffing data frames and tallies the unique
+// station MACs seen talking to each BSSID. Counts are approximate (only clients
+// the ESP32 hears during the short dwell are seen). Drives the radar's client
+// dots. Uses the same promiscuous radio, so the control AP drops during the run.
+void   apClientsStart(uint32_t secs);   // reset table + start the hopping sniff
+String apClientsJson();                 // {done, aps:[{bssid,count}]}
